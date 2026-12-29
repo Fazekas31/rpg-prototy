@@ -1,0 +1,21 @@
+# Godot 4 cache and generated files
+.godot/
+*.translation
+export_presets.cfg
+*.log
+
+# Local tooling / scratch
+.scratch/
+node_modules/
+
+# External agent skills (installed locally via npx skills add)
+skills-lock.json
+.agents/
+.agent/
+.claude/
+.cursor/
+.codex/
+.windsurf/
+.gemini/
+.opencode/
+.github/skills/

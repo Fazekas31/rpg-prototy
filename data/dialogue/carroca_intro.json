@@ -1,0 +1,48 @@
+{
+  "id": "carroca_intro",
+  "speaker": "Rurik, Guarda da Caravana",
+  "nodes": {
+    "start": {
+      "text": "Afaste o aço da sombra, andarilho, ou mostre o rosto à luz do lampião. Se for outro daqueles desgraçados de pele cinza, vai aprender que anão ferido ainda bate forte.",
+      "choices": [
+        {
+          "label": "[Calmo] Sou guardião da estrada. Vi as flechas na madeira — vim ajudar.",
+          "next": "calm_reply",
+          "set_flag": { "alden_tone": "noble" }
+        },
+        {
+          "label": "[Direto] Quantos eram e para que lado foram?",
+          "next": "tactical_reply",
+          "set_flag": { "alden_tone": "pragmatic" }
+        },
+        {
+          "label": "[Seco] Abaixe esse machado se quiser chegar vivo a Pedravale.",
+          "next": "blunt_reply",
+          "set_flag": { "alden_tone": "grim" }
+        }
+      ]
+    },
+    "calm_reply": {
+      "text": "…Um rosto humano honesto nesta lama é raro hoje em dia. Perdoe o berro. Maren está perdendo sangue dentro da carroça.",
+      "next": "maren_speaks"
+    },
+    "tactical_reply": {
+      "text": "Quatro batedores orcs, talvez mais atrás. Flecha de ferro negro, ruim até de olhar. Levaram o cavalo bom e fugiram para a mata leste quando o meu machado mordeu um deles.",
+      "next": "maren_speaks"
+    },
+    "blunt_reply": {
+      "text": "Gosto de quem não desperdiça fôlego. Meu joelho está ruim e Maren não vai aguentar mais meia hora nesta chuva.",
+      "next": "maren_speaks"
+    },
+    "maren_speaks": {
+      "speaker": "Maren, Mercadora",
+      "text": "Pedravale fica logo depois da ponte de pedra… Garrick vai nos deixar entrar, mas a cidade está por um fio. Sem estes grãos e sem a forja acesa, ninguém ali passa do inverno. Leve-nos até lá, por favor.",
+      "events": [
+        { "give_item": "flecha_ferro_negro", "amount": 1 },
+        { "give_item": "tabua_carroca", "amount": 6 },
+        { "unlock_objective": "escoltar_ate_pedravale" }
+      ],
+      "end": true
+    }
+  }
+}
