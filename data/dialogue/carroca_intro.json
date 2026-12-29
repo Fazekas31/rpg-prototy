@@ -40,6 +40,8 @@
       "events": [
         { "give_item": "flecha_ferro_negro", "amount": 1 },
         { "give_item": "tabua_carroca", "amount": 6 },
+        { "give_item": "item_trigo_semente", "amount": 3 },
+        { "give_item": "item_erva_prata", "amount": 2 },
         { "unlock_objective": "escoltar_ate_pedravale" }
       ],
       "end": true

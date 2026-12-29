@@ -1,0 +1,80 @@
+{
+  "id": "garrick_pedravale",
+  "speaker": "Garrick, Estalajadeiro",
+  "nodes": {
+    "start": {
+      "branch_by_flag": {
+        "flag": "alden_tone",
+        "cases": {
+          "noble": "intro_noble",
+          "pragmatic": "intro_pragmatic",
+          "grim": "intro_grim"
+        },
+        "default": "intro_noble"
+      }
+    },
+    "intro_noble": {
+      "text": "Pelas cinzas do velho reino… Maren está viva, e ainda trouxe um guardião com palavra firme. A vila inteira já respirava o fim; ouvir alguém falar sem desespero muda o ar desta praça.",
+      "events": [
+        { "modify_morale": 10 },
+        { "give_item": "tabua_carroca", "amount": 4 },
+        { "give_item": "pedra_bruta", "amount": 4 }
+      ],
+      "next": "village_briefing"
+    },
+    "intro_pragmatic": {
+      "text": "Direto e com cabeça fria — exatamente o que falta nesta encruzilhada. Se você leu o rastro dos orcs tão rápido quanto Maren diz, leve também as duas tábuas que guardei no galpão dos fundos.",
+      "events": [
+        { "give_item": "tabua_carroca", "amount": 6 },
+        { "give_item": "pedra_bruta", "amount": 4 }
+      ],
+      "next": "village_briefing"
+    },
+    "intro_grim": {
+      "text": "…Baixe a voz, por favor. Já temos medo bastante nesta praça sem um andarilho de olhar frio mandando aqui dentro. Tome a madeira e a pedra que sobraram, mas não espere coragem onde só há fome.",
+      "events": [
+        { "modify_morale": -5 },
+        { "give_item": "tabua_carroca", "amount": 4 },
+        { "give_item": "pedra_bruta", "amount": 4 }
+      ],
+      "next": "rurik_grim_nod"
+    },
+    "rurik_grim_nod": {
+      "speaker": "Rurik, Ferreiro Anão",
+      "text": "Deixe o estalajadeiro tremer. Gente dura ainda segura um portão quando a nevasca e o ferro negro chegam juntos. Você tem o meu braço, guardião.",
+      "events": [
+        { "set_flag": { "rurik_respect_grim": true } }
+      ],
+      "next": "village_briefing"
+    },
+    "village_briefing": {
+      "speaker": "Garrick, Estalajadeiro",
+      "text": "Há duas noites, batedores orcs derrubaram a forja e abriram brecha na paliçada nordeste. Os canteiros perto do poço secaram. Se não acendermos a chaminé, fecharmos o portão e plantarmos o trigo antes do inverno, vamos todos abandonar Pedravale.",
+      "choices": [
+        {
+          "label": "Onde ainda encontro pedra e ferro para a forja?",
+          "next": "rubble_hint"
+        },
+        {
+          "label": "Cuide dos feridos. Eu começo a reconstrução agora.",
+          "next": "closing"
+        }
+      ]
+    },
+    "rubble_hint": {
+      "speaker": "Garrick, Estalajadeiro",
+      "text": "Nos escombros a oeste e a leste da forja arruinada ainda restam blocos de ardósia e sucata de ferro. Junte tudo, erga a forja para Rurik e feche a paliçada antes que caia a noite.",
+      "next": "closing"
+    },
+    "closing": {
+      "speaker": "Garrick, Estalajadeiro",
+      "text": "A fogueira no centro está acesa se precisar descansar e firmar os ossos. Que as estradas não nos engulam antes do amanhecer.",
+      "events": [
+        { "complete_objective": "escoltar_ate_pedravale" },
+        { "unlock_objective": "reerguer_pedravale" },
+        { "set_atmosphere": "dusk_hub" }
+      ],
+      "end": true
+    }
+  }
+}

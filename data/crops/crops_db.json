@@ -1,0 +1,42 @@
+{
+  "wheat_winter": {
+    "name": "Trigo-de-Inverno",
+    "seed_item_id": "item_trigo_semente",
+    "harvest_item_id": "trigo_colhido",
+    "harvest_amount": 2,
+    "stage_duration_sec": 20.0,
+    "requires_water": true,
+    "stages": [
+      "seed",
+      "sprout",
+      "growing",
+      "harvestable"
+    ],
+    "stage_labels": [
+      "Semente",
+      "Broto",
+      "Crescimento",
+      "Colheita"
+    ]
+  },
+  "silver_herb": {
+    "name": "Raiz de Prata",
+    "seed_item_id": "item_erva_prata",
+    "harvest_item_id": "erva_prata_colhida",
+    "harvest_amount": 2,
+    "stage_duration_sec": 20.0,
+    "requires_water": true,
+    "stages": [
+      "seed",
+      "sprout",
+      "growing",
+      "harvestable"
+    ],
+    "stage_labels": [
+      "Semente",
+      "Broto",
+      "Crescimento",
+      "Colheita"
+    ]
+  }
+}

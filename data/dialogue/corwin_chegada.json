@@ -1,0 +1,60 @@
+{
+  "id": "corwin_chegada",
+  "speaker": "Corwin, Mago Errante",
+  "nodes": {
+    "start": {
+      "text": "A luz desta forja se vê da curva do vale, guardião. Mostre-me a flecha que você tirou da carroça… Ferro negro temperado em cinza velha. Fazia décadas que eu não sentia esse cheiro frio.",
+      "next": "tone_router"
+    },
+    "tone_router": {
+      "branch_by_flag": {
+        "flag": "alden_tone",
+        "cases": {
+          "noble": "tone_noble",
+          "pragmatic": "tone_pragmatic",
+          "grim": "tone_grim"
+        },
+        "default": "tone_noble"
+      }
+    },
+    "tone_noble": {
+      "text": "Maren e Garrick falaram bem de você. Raro ver alguém que segura tanto a espada quanto a esperança de quem já perdeu o lar. É exatamente de gente assim que esta fronteira carece.",
+      "next": "revelation"
+    },
+    "tone_pragmatic": {
+      "text": "Você leu a emboscada com olhos de batedor antigo e pôs cada tábua no lugar certo. Emoção aquece a fogueira, mas cálculo é o que impede a nevasca de enterrar a vila.",
+      "next": "revelation"
+    },
+    "tone_grim": {
+      "text": "Rurik me disse que você não promete o que não pode sangrar para cumprir. Os tempos sombrios costumam poupar os homens duros — e Pedravale ainda está de pé por causa disso.",
+      "next": "revelation"
+    },
+    "revelation": {
+      "text": "Esses orcs não saquearam a estrada por fome. Eles varrem os caminhos para encobrir algo pior: ladrões de túmulos romperam o silêncio do Vale Velho e os mortos voltaram a marchar. Nos picos do norte, os anões já falam no despertar de Vornak.",
+      "choices": [
+        {
+          "label": "Os elfos ainda vigiam a Mata dos Batedores?",
+          "next": "elves_note"
+        },
+        {
+          "label": "Diga o que precisa ser feito. Parto ao amanhecer.",
+          "next": "send_to_woods"
+        }
+      ]
+    },
+    "elves_note": {
+      "text": "Vigem, mas não se mostram a qualquer viajante. Mostre que Pedravale voltou a acender a forja e entregue-lhes a marca desta flecha negra — só assim ouvirão o aviso antes do inverno fechar a serra.",
+      "next": "send_to_woods"
+    },
+    "send_to_woods": {
+      "text": "Descanse junto ao fogo enquanto eu vigio o portão nordeste. Ao romper da luz, siga pela estrada velha até a Mata dos Batedores e encontre a patrulha élfica. A guerra já começou, Alden.",
+      "events": [
+        { "complete_objective": "reerguer_pedravale" },
+        { "unlock_objective": "buscar_elfos_mata_batedores" },
+        { "set_flag": { "vertical_slice_completed": true } },
+        { "set_atmosphere": "campfire_climax" }
+      ],
+      "end": true
+    }
+  }
+}

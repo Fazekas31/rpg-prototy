@@ -1,0 +1,37 @@
+{
+  "forja_rurik": {
+    "name": "Forja de Pedra e Ferro",
+    "cost": {
+      "wood": 6,
+      "stone": 10,
+      "iron": 4
+    },
+    "grid_size": [3, 3],
+    "scene_path": "res://scenes/buildings/forge_rurik.tscn",
+    "benefits": [
+      "repairs_weapons",
+      "smelt_iron",
+      "unlock_tier2_weapons"
+    ],
+    "unique": true,
+    "morale_bonus": 15,
+    "build_zone": "forge_site"
+  },
+  "palicada_madeira": {
+    "name": "Paliçada Defensiva",
+    "cost": {
+      "wood": 4,
+      "stone": 0,
+      "iron": 0
+    },
+    "grid_size": [2, 1],
+    "scene_path": "res://scenes/buildings/palisade_wall.tscn",
+    "benefits": [
+      "blocks_enemies",
+      "village_defense"
+    ],
+    "unique": false,
+    "morale_bonus": 10,
+    "build_zone": "defense_perimeter"
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "item_trigo_semente": {
+    "name": "Sementes de Trigo-de-Inverno",
+    "type": "seed",
+    "description": "Cresce mesmo sob o frio da fronteira. Essencial para alimentar Pedravale.",
+    "stack_size": 20,
+    "crop_id": "wheat_winter"
+  },
+  "item_erva_prata": {
+    "name": "Raiz de Prata",
+    "type": "seed",
+    "description": "Erva medicinal usada para preparar bálsamos aos feridos da caravana.",
+    "stack_size": 20,
+    "crop_id": "silver_herb"
+  },
+  "flecha_ferro_negro": {
+    "name": "Flecha de Ferro Negro",
+    "type": "quest_item",
+    "description": "Forjada nos fornos de guerra do leste. Carrega a marca de tribos orcs unificadas.",
+    "stack_size": 1
+  },
+  "tabua_carroca": {
+    "name": "Madeira Recuperada",
+    "type": "resource",
+    "resource_type": "wood",
+    "description": "Tábuas aproveitáveis para reparos rápidos em Pedravale.",
+    "stack_size": 50
+  },
+  "pedra_bruta": {
+    "name": "Pedra Bruta",
+    "type": "resource",
+    "resource_type": "stone",
+    "description": "Blocos de ardósia retirados dos escombros da vila para erguer muros e fornalhas.",
+    "stack_size": 50
+  },
+  "sucata_ferro": {
+    "name": "Sucata de Ferro",
+    "type": "resource",
+    "resource_type": "iron",
+    "description": "Aro, ferraduras e peças retorcidas recuperáveis nos restos da forja.",
+    "stack_size": 50
+  },
+  "trigo_colhido": {
+    "name": "Feixe de Trigo-de-Inverno",
+    "type": "consumable",
+    "description": "Grão resistente do frio; garante pão quente e vigor na fronteira.",
+    "stack_size": 20,
+    "heal_hp": 15,
+    "restore_stamina": 25
+  },
+  "erva_prata_colhida": {
+    "name": "Folhas de Raiz de Prata",
+    "type": "consumable",
+    "description": "Infusão amarga que fecha cortes e firma a mente contra o desespero.",
+    "stack_size": 20,
+    "heal_hp": 35,
+    "restore_morale": 10
+  },
+  "espada_guardiao": {
+    "name": "Espada Longa de Guardião",
+    "type": "equipment",
+    "slot": "main_hand",
+    "description": "Lâmina gasta das antigas patrulhas da estrada real.",
+    "stack_size": 1,
+    "modifiers": [
+      {
+        "stat": "attack",
+        "kind": "flat",
+        "value": 12
+      }
+    ]
+  },
+  "lampiao_ferro": {
+    "name": "Lampião de Ferro Batido",
+    "type": "equipment",
+    "slot": "off_hand",
+    "description": "Chama baixa e firme que afasta a névoa úmida da noite.",
+    "stack_size": 1,
+    "modifiers": [
+      {
+        "stat": "morale",
+        "kind": "flat",
+        "value": 5
+      }
+    ]
+  }
+}
