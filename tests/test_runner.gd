@@ -40,6 +40,10 @@ func _run_all() -> void:
 		"test_rpg_modifier_stack_and_damage",
 		"test_save_load_atomic_and_bak_fallback",
 		"test_map_transition_preserves_state",
+		"test_pixel_shader_compiles_and_no_outlines",
+		"test_pixel_viewport_resolutions_and_camera",
+		"test_camera_pixel_snapping_and_framerate_independence",
+		"test_pixel_viewport_showcase_3d_visibility_and_atmosphere",
 	]
 
 	for test_name: String in tests:
@@ -469,4 +473,202 @@ func test_map_transition_preserves_state() -> bool:
 	_assert_true(FileAccess.file_exists(default_save), "autosave file created on transition")
 
 	_remove_save_bundle(default_save)
+	return true
+
+
+# --- Fase 3 / Ticket #3 tests (PixelViewport) ---
+
+func test_pixel_shader_compiles_and_no_outlines() -> bool:
+	var shader_path: String = "res://shaders/pixel_realistic_post.gdshader"
+	_assert_true(FileAccess.file_exists(shader_path), "pixel_realistic_post.gdshader exists")
+	var shader: Shader = load(shader_path) as Shader
+	_assert_true(shader != null, "pixel_realistic_post.gdshader loads")
+	if shader == null:
+		return true
+
+	var uniforms: Array = shader.get_shader_uniform_list()
+	_assert_true(uniforms.size() >= 8, "shader compiled with >= 8 uniforms (got %d)" % uniforms.size())
+
+	var source_lower: String = FileAccess.get_file_as_string(shader_path).to_lower()
+	_assert_true(not source_lower.contains("hint_depth_texture"), "shader has no depth texture edge pass")
+	_assert_true(
+		not source_lower.contains("hint_normal_roughness_texture"),
+		"shader has no normal-roughness edge pass"
+	)
+	_assert_true(not source_lower.contains("sobel"), "shader has no sobel outline pass")
+	return true
+
+
+func test_pixel_viewport_resolutions_and_camera() -> bool:
+	var packed: PackedScene = load("res://scenes/core/pixel_viewport.tscn") as PackedScene
+	_assert_true(packed != null, "pixel_viewport.tscn loads")
+	if packed == null:
+		return true
+
+	var pv: Control = packed.instantiate() as Control
+	root.add_child(pv)
+	await process_frame
+
+	var sv: SubViewport = pv.get_node_or_null("SubViewport") as SubViewport
+	var display: TextureRect = pv.get_node_or_null("PixelDisplay") as TextureRect
+	var rig: Node3D = pv.get_node_or_null("SubViewport/CameraRig") as Node3D
+	var cam: Camera3D = pv.get_node_or_null("SubViewport/CameraRig/Camera3D") as Camera3D
+
+	_assert_true(sv != null and display != null and rig != null and cam != null, "PixelViewport hierarchy intact")
+	if sv != null and display != null and rig != null and cam != null:
+		_assert_eq(sv.size, Vector2i(640, 360), "default SubViewport resolution is 640x360")
+		_assert_eq(display.texture_filter, CanvasItem.TEXTURE_FILTER_NEAREST, "PixelDisplay filter is Nearest")
+		_assert_eq(sv.msaa_3d, Viewport.MSAA_DISABLED, "SubViewport MSAA 3D disabled")
+		_assert_true(display.texture != null, "PixelDisplay bound to SubViewport texture")
+
+		_assert_true(bool(pv.call("set_resolution_preset", "480x270")), "switch to 480x270 preset")
+		_assert_eq(sv.size, Vector2i(480, 270), "SubViewport updated to 480x270")
+		var sm: ShaderMaterial = display.material as ShaderMaterial
+		_assert_true(sm != null, "PixelDisplay uses ShaderMaterial")
+		if sm != null:
+			_assert_eq(sm.get_shader_parameter("pixel_resolution"), Vector2(480.0, 270.0), "shader uniform synced to 480x270")
+
+		_assert_true(bool(pv.call("set_resolution_preset", "640x360")), "switch back to 640x360 preset")
+		_assert_eq(sv.size, Vector2i(640, 360), "SubViewport restored to 640x360")
+
+		_assert_true(not bool(pv.call("set_resolution_preset", "999x999")), "invalid preset rejected")
+
+		_assert_true(cam.current, "Camera3D is current inside SubViewport")
+		_assert_eq(cam.projection, Camera3D.PROJECTION_ORTHOGONAL, "Camera3D is orthogonal")
+		_assert_true(absf(rig.rotation_degrees.x - (-35.264)) < 0.05, "CameraRig pitch is -35.264 deg")
+		_assert_true(absf(rig.rotation_degrees.y - 45.0) < 0.05, "CameraRig yaw is 45 deg")
+
+	pv.queue_free()
+	await process_frame
+	return true
+
+
+func test_camera_pixel_snapping_and_framerate_independence() -> bool:
+	var rig_script: GDScript = load("res://scripts/core/pixel_camera_rig.gd") as GDScript
+	_assert_true(rig_script != null, "pixel_camera_rig.gd loads")
+	if rig_script == null:
+		return true
+
+	var rig_30: Node3D = rig_script.new() as Node3D
+	var rig_144: Node3D = rig_script.new() as Node3D
+	root.add_child(rig_30)
+	root.add_child(rig_144)
+	rig_30.call("set_viewport_height", 360)
+	rig_144.call("set_viewport_height", 360)
+	rig_30.set("pixel_snapping_enabled", true)
+	rig_144.set("pixel_snapping_enabled", true)
+
+	var target_x: float = 0.0
+	var speed: float = 6.0
+	for _i: int in range(60):
+		target_x += speed * (1.0 / 30.0)
+		rig_30.call("step_follow", Vector3(target_x, 0.0, 0.0), 1.0 / 30.0)
+	var lag_30: float = absf(target_x - (rig_30.call("get_focus_position") as Vector3).x)
+
+	target_x = 0.0
+	for _i: int in range(288):
+		target_x += speed * (1.0 / 144.0)
+		rig_144.call("step_follow", Vector3(target_x, 0.0, 0.0), 1.0 / 144.0)
+	var lag_144: float = absf(target_x - (rig_144.call("get_focus_position") as Vector3).x)
+
+	var max_lag: float = maxf(lag_30, lag_144)
+	_assert_true(max_lag > 0.1, "camera follow has expected trailing lag (30fps=%.3f 144fps=%.3f)" % [lag_30, lag_144])
+	_assert_true(
+		absf(lag_30 - lag_144) <= 0.15 * max_lag,
+		"camera follow is framerate independent (30fps=%.3f 144fps=%.3f)" % [lag_30, lag_144]
+	)
+
+	var texel: float = float(rig_30.call("get_texel_world_size"))
+	var basis: Basis = rig_30.global_transform.basis
+	var px: float = rig_30.global_position.dot(basis.x) / texel
+	var py: float = rig_30.global_position.dot(basis.y) / texel
+	_assert_true(absf(px - roundf(px)) < 0.001, "camera snapped X lies on integer texel grid")
+	_assert_true(absf(py - roundf(py)) < 0.001, "camera snapped Y lies on integer texel grid")
+
+	var move_up: Vector3 = rig_30.call("get_isometric_move_direction", Vector2(0.0, -1.0)) as Vector3
+	var move_right: Vector3 = rig_30.call("get_isometric_move_direction", Vector2(1.0, 0.0)) as Vector3
+	_assert_true(absf(move_up.length() - 1.0) < 0.001, "isometric move_up is normalized")
+	_assert_true(absf(move_right.length() - 1.0) < 0.001, "isometric move_right is normalized")
+	_assert_true(absf(move_up.dot(move_right)) < 0.001, "isometric move axes are orthogonal")
+
+	rig_30.queue_free()
+	rig_144.queue_free()
+	await process_frame
+	return true
+
+
+func test_pixel_viewport_showcase_3d_visibility_and_atmosphere() -> bool:
+	_gs.call("reset")
+	var packed: PackedScene = load("res://scenes/core/pixel_viewport_showcase.tscn") as PackedScene
+	_assert_true(packed != null, "pixel_viewport_showcase.tscn loads")
+	if packed == null:
+		return true
+
+	var showcase: Node = packed.instantiate()
+	root.add_child(showcase)
+	await process_frame
+	await process_frame
+
+	var pv: Control = showcase.get_node_or_null("PixelViewport") as Control
+	var sv: SubViewport = pv.get_node_or_null("SubViewport") as SubViewport if pv != null else null
+	var cam: Camera3D = sv.get_camera_3d() if sv != null else null
+	_assert_true(pv != null and sv != null and cam != null, "showcase SubViewport has active Camera3D")
+
+	if pv != null and sv != null and cam != null:
+		var env_node: WorldEnvironment = sv.get_node_or_null("WorldEnvironment") as WorldEnvironment
+		_assert_true(env_node != null and env_node.environment != null, "WorldEnvironment configured")
+		if env_node != null and env_node.environment != null:
+			_assert_eq(env_node.environment.tonemap_mode, Environment.TONE_MAPPER_AGX, "tonemapper is AgX")
+
+		var lights: Array = sv.find_children("*", "Light3D", true, false)
+		var visible_lights: int = 0
+		for l_var: Variant in lights:
+			var l: Light3D = l_var as Light3D
+			if l != null and l.is_visible_in_tree() and l.light_energy > 0.0:
+				visible_lights += 1
+		_assert_true(visible_lights >= 2, "showcase has >= 2 visible lights (got %d)" % visible_lights)
+
+		var world_root: Node3D = pv.call("get_world_root") as Node3D
+		var meshes: Array = world_root.find_children("*", "MeshInstance3D", true, false)
+		_assert_true(meshes.size() >= 10, "showcase diorama built >= 10 meshes")
+		for m_var: Variant in meshes:
+			var mi: MeshInstance3D = m_var as MeshInstance3D
+			if mi == null or not mi.is_visible_in_tree():
+				continue
+			_assert_true(mi.mesh != null, "mesh resource set on %s" % mi.name)
+			_assert_true((mi.layers & cam.cull_mask) != 0, "mesh %s visible to camera cull_mask" % mi.name)
+			var centre: Vector3 = mi.global_transform * mi.get_aabb().get_center()
+			_assert_true(not cam.is_position_behind(centre), "mesh %s not behind camera" % mi.name)
+			_assert_true(cam.global_position.distance_to(centre) <= cam.far, "mesh %s within camera far plane" % mi.name)
+
+		# Testa os 4 climas diretamente e sincronização com GameState.
+		var rain: GPUParticles3D = sv.get_node_or_null("RainParticles") as GPUParticles3D
+		_assert_true(rain != null, "RainParticles present")
+		if rain != null:
+			var expected_rain: Dictionary = {
+				"rainy_dusk": true,
+				"dusk_hub": false,
+				"night_raid": true,
+				"campfire_climax": false,
+			}
+			for atmo_var: Variant in expected_rain.keys():
+				var atmo_id: String = str(atmo_var)
+				_gs.call("set_atmosphere", atmo_id)
+				_assert_eq(str(pv.call("get_current_atmosphere")), atmo_id, "PixelViewport synced atmosphere %s" % atmo_id)
+				_assert_eq(rain.emitting, bool(expected_rain[atmo_var]), "rain emitting matches %s" % atmo_id)
+
+		# Raycast central no plano Y=0 deve atingir próximo de (-0.7, 0.0, -0.7) (foco em Y=0.7).
+		var display: TextureRect = pv.get_node_or_null("PixelDisplay") as TextureRect
+		var center_screen: Vector2 = display.global_position + display.size * 0.5
+		var hit_info: Dictionary = pv.call("raycast_ground_plane", center_screen, 0.0) as Dictionary
+		_assert_true(bool(hit_info.get("hit", false)), "center raycast hits ground plane")
+		var hit_pos: Vector3 = hit_info.get("position", Vector3(999.0, 999.0, 999.0)) as Vector3
+		_assert_true(
+			hit_pos.distance_to(Vector3(-0.7, 0.0, -0.7)) < 0.35,
+			"ground raycast matches expected isometric center (got %s)" % str(hit_pos)
+		)
+
+	showcase.queue_free()
+	await process_frame
+	_gs.call("reset")
 	return true

@@ -12,6 +12,7 @@ config_version=5
 
 config/name="A Estrada de Pedravale"
 config/description="RPG Isométrico 3D-para-Pixel Realista de Alta Fantasia Sombria"
+run/main_scene="res://scenes/core/pixel_viewport_showcase.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 
 [autoload]

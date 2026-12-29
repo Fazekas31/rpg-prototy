@@ -1,0 +1,24 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/core/pixel_viewport_showcase.gd" id="1_showcase"]
+[ext_resource type="PackedScene" path="res://scenes/core/pixel_viewport.tscn" id="2_pv"]
+
+[node name="PixelViewportShowcase" type="Node"]
+script = ExtResource("1_showcase")
+
+[node name="PixelViewport" parent="." instance=ExtResource("2_pv")]
+
+[node name="Overlay" type="CanvasLayer" parent="."]
+
+[node name="InfoLabel" type="Label" parent="Overlay"]
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 12.0
+offset_top = -28.0
+offset_right = 680.0
+offset_bottom = -8.0
+grow_vertical = 0
+theme_override_colors/font_color = Color(0.76, 0.72, 0.64, 0.9)
+theme_override_font_sizes/font_size = 13
+text = "A Estrada de Pedravale | 640x360 Nearest | rainy_dusk"
