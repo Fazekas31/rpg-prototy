@@ -12,7 +12,7 @@ config_version=5
 
 config/name="A Estrada de Pedravale"
 config/description="RPG Isométrico 3D-para-Pixel Realista de Alta Fantasia Sombria"
-run/main_scene="res://scenes/core/pixel_viewport_showcase.tscn"
+run/main_scene="res://scenes/entities/alden_playground.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 
 [autoload]
@@ -21,6 +21,14 @@ GameState="*res://scripts/core/game_state.gd"
 InventoryManager="*res://scripts/systems/inventory_manager.gd"
 DialogueManager="*res://scripts/systems/dialogue_manager.gd"
 MapTransitionManager="*res://scripts/systems/map_transition_manager.gd"
+
+[layer_names]
+
+3d_physics/layer_1="world"
+3d_physics/layer_2="player"
+3d_physics/layer_3="enemies"
+3d_physics/layer_4="interactables"
+3d_physics/layer_5="hurtboxes"
 
 [debug]
 

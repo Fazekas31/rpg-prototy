@@ -1,0 +1,18 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/entities/alden_playground.gd" id="1_pg"]
+[ext_resource type="PackedScene" path="res://scenes/core/pixel_viewport.tscn" id="2_pv"]
+[ext_resource type="Script" path="res://scripts/core/combat_feedback.gd" id="3_fb"]
+[ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="4_hud"]
+
+[node name="AldenPlayground" type="Node"]
+script = ExtResource("1_pg")
+
+[node name="PixelViewport" parent="." instance=ExtResource("2_pv")]
+
+[node name="CombatFeedback" type="Node" parent="."]
+script = ExtResource("3_fb")
+
+[node name="UILayer" type="CanvasLayer" parent="."]
+
+[node name="HUD" parent="UILayer" instance=ExtResource("4_hud")]

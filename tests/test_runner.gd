@@ -44,6 +44,12 @@ func _run_all() -> void:
 		"test_pixel_viewport_resolutions_and_camera",
 		"test_camera_pixel_snapping_and_framerate_independence",
 		"test_pixel_viewport_showcase_3d_visibility_and_atmosphere",
+		"test_alden_movement_and_wall_collision",
+		"test_alden_combat_stamina_dodge_and_lantern",
+		"test_alden_10fps_stepped_animation",
+		"test_alden_interaction_sensor",
+		"test_combat_feedback_hitstop_and_trauma",
+		"test_hud_event_driven_and_layout_multi_size",
 	]
 
 	for test_name: String in tests:
@@ -671,4 +677,286 @@ func test_pixel_viewport_showcase_3d_visibility_and_atmosphere() -> bool:
 	showcase.queue_free()
 	await process_frame
 	_gs.call("reset")
+	return true
+
+
+# --- Fase 3 / Ticket #4 tests (Alden, CombatFeedback, HUD) ---
+
+func _spawn_playground() -> Node:
+	_gs.call("reset")
+	var packed: PackedScene = load("res://scenes/entities/alden_playground.tscn") as PackedScene
+	if packed == null:
+		return null
+	var pg: Node = packed.instantiate()
+	root.add_child(pg)
+	await process_frame
+	await physics_frame
+	return pg
+
+
+func test_alden_movement_and_wall_collision() -> bool:
+	var pg: Node = await _spawn_playground()
+	_assert_true(pg != null, "alden_playground.tscn loads")
+	if pg == null:
+		return true
+
+	var alden: CharacterBody3D = pg.call("get_player") as CharacterBody3D
+	_assert_true(alden != null, "playground provides Alden")
+	if alden != null:
+		# Move north-west (W = (0, -1)) em espaço isométrico: X e Z negativos.
+		alden.global_position = Vector3(0.0, 0.0, 2.0)
+		var start_pos: Vector3 = alden.global_position
+		alden.call("set_test_move_input", Vector2(0.0, -1.0))
+		for _i: int in range(18):
+			await physics_frame
+		alden.call("clear_test_move_input")
+		_assert_true(alden.global_position.x < start_pos.x - 0.3, "isometric W moves toward -X")
+		_assert_true(alden.global_position.z < start_pos.z - 0.3, "isometric W moves toward -Z")
+
+		# Empurra diretamente contra NorthRuinWall (face frontal z = -3.35, cápsula r = 0.34).
+		alden.global_position = Vector3(1.4, 0.0, -2.0)
+		alden.call("set_test_move_input", Vector2(0.7071, -0.7071))
+		for _i: int in range(45):
+			await physics_frame
+		alden.call("clear_test_move_input")
+		_assert_true(
+			alden.global_position.z > -3.35,
+			"Alden blocked cleanly by NorthRuinWall (z=%.3f)" % alden.global_position.z
+		)
+
+	pg.queue_free()
+	await process_frame
+	return true
+
+
+func test_alden_combat_stamina_dodge_and_lantern() -> bool:
+	var pg: Node = await _spawn_playground()
+	if pg == null:
+		_assert_true(false, "alden_playground.tscn loads for combat test")
+		return true
+
+	var alden: CharacterBody3D = pg.call("get_player") as CharacterBody3D
+	var pv: Control = pg.get_node("PixelViewport") as Control
+	var world_root: Node3D = pv.call("get_world_root") as Node3D
+	var dummy: Node3D = world_root.get_node_or_null("TrainingYard/TrainingDummy") as Node3D
+	_assert_true(alden != null and dummy != null, "Alden and TrainingDummy present")
+
+	if alden != null and dummy != null:
+		alden.global_position = Vector3(1.8, 0.0, 0.7)
+		dummy.global_position = Vector3(1.8, 0.0, -0.4)
+		for _i: int in range(4):
+			await physics_frame
+
+		var stam_before: int = int(_gs.get("stamina"))
+		var expected_dmg: int = int(_gs.call("compute_damage", float(_gs.call("get_derived_stat", "attack")), float(dummy.get("defense"))))
+		_assert_true(bool(alden.call("try_attack", Vector3(0.0, 0.0, -1.0))), "try_attack succeeds")
+		_assert_eq(int(_gs.get("stamina")), stam_before - 12, "attack consumes 12 stamina")
+		_assert_true(not bool(alden.call("try_attack", Vector3(0.0, 0.0, -1.0))), "attack cooldown blocks instant repeat")
+
+		for _i: int in range(20):
+			await physics_frame
+		_assert_eq(int(dummy.get("hit_count")), 1, "single swing hits dummy exactly once")
+		_assert_eq(int(dummy.get("last_damage")), expected_dmg, "attack deals RPG formula damage")
+
+		# Esquiva consome 24 de Vigor e garante i-frames contra dano.
+		var stam_pre_dodge: int = int(_gs.get("stamina"))
+		_assert_true(bool(alden.call("try_dodge", Vector3(1.0, 0.0, 0.0))), "try_dodge succeeds")
+		_assert_eq(int(_gs.get("stamina")), stam_pre_dodge - 24, "dodge consumes 24 stamina")
+		_assert_true(bool(alden.call("is_invulnerable")), "Alden invulnerable during dodge")
+		var hp_pre_hit: int = int(_gs.get("hp"))
+		_assert_eq(int(alden.call("take_damage", 50.0, Vector3.ZERO, null)), 0, "dodge i-frames block damage")
+		_assert_eq(int(_gs.get("hp")), hp_pre_hit, "HP unchanged during dodge i-frames")
+
+		# Aguarda tempo suficiente para regeneração de Vigor (delay 0.65s + regen).
+		var stam_after_dodge: int = int(_gs.get("stamina"))
+		for _i: int in range(65):
+			await physics_frame
+		_assert_true(
+			int(_gs.get("stamina")) > stam_after_dodge,
+			"stamina regenerates after delay (%d -> %d)" % [stam_after_dodge, int(_gs.get("stamina"))]
+		)
+
+		# Dano fora da esquiva reduz HP corretamente.
+		var dealt: int = int(alden.call("take_damage", 20.0, Vector3.BACK, null))
+		_assert_true(dealt > 0, "Alden takes mitigated damage outside dodge")
+		_assert_eq(int(_gs.get("hp")), hp_pre_hit - dealt, "HP decreased by mitigated damage")
+
+		# Lampião alterna OmniLight3D e GameState.lantern_lit.
+		var lantern_light: OmniLight3D = alden.call("get_lantern_light") as OmniLight3D
+		_assert_true(lantern_light != null and lantern_light.visible, "lantern initially lit")
+		_assert_eq(bool(alden.call("toggle_lantern")), false, "toggle_lantern turns off")
+		_assert_true(not lantern_light.visible and not bool(_gs.get("lantern_lit")), "lantern light & state off")
+		_assert_eq(bool(alden.call("toggle_lantern")), true, "toggle_lantern turns back on")
+		_assert_true(lantern_light.visible and bool(_gs.get("lantern_lit")), "lantern light & state on")
+
+	pg.queue_free()
+	await process_frame
+	Engine.time_scale = 1.0
+	return true
+
+
+func test_alden_10fps_stepped_animation() -> bool:
+	var pg: Node = await _spawn_playground()
+	if pg == null:
+		_assert_true(false, "alden_playground.tscn loads for anim test")
+		return true
+
+	var alden: CharacterBody3D = pg.call("get_player") as CharacterBody3D
+	var anim: AnimationPlayer = alden.call("get_animation_player") as AnimationPlayer
+	_assert_true(anim != null, "AnimationPlayer exists on Alden")
+	if anim != null:
+		for clip: String in ["idle", "walk", "attack", "dodge"]:
+			_assert_true(anim.has_animation(clip), "Alden has animation clip: %s" % clip)
+		_assert_eq(float(alden.call("get_stepped_anim_fps")), 10.0, "stepped animation locked at 10 FPS")
+		_assert_eq(anim.speed_scale, 0.0, "AnimationPlayer driven discretely (speed_scale=0)")
+
+		alden.call("set_test_move_input", Vector2(1.0, 0.0))
+		for _i: int in range(17):
+			await physics_frame
+			var qt: float = float(alden.call("get_last_quantized_anim_time"))
+			var grid_err: float = absf((qt * 10.0) - roundf(qt * 10.0))
+			_assert_true(grid_err < 0.001, "quantized anim time snaps to 0.1s grid (got %.4f)" % qt)
+		alden.call("clear_test_move_input")
+		_assert_eq(str(alden.call("get_current_anim_state")), "walk", "moving triggers walk clip")
+
+	pg.queue_free()
+	await process_frame
+	return true
+
+
+func test_alden_interaction_sensor() -> bool:
+	var pg: Node = await _spawn_playground()
+	if pg == null:
+		_assert_true(false, "alden_playground.tscn loads for interact test")
+		return true
+
+	var alden: CharacterBody3D = pg.call("get_player") as CharacterBody3D
+	var pv: Control = pg.get_node("PixelViewport") as Control
+	var world_root: Node3D = pv.call("get_world_root") as Node3D
+	var marker: Area3D = world_root.get_node_or_null("TrainingYard/StoneMarker") as Area3D
+	_assert_true(alden != null and marker != null, "Alden and StoneMarker present")
+
+	if alden != null and marker != null:
+		var interacted_count: Array[int] = [0]
+		var on_interacted: Callable = func(_actor: Node) -> void:
+			interacted_count[0] += 1
+		marker.connect("interacted", on_interacted)
+
+		alden.global_position = marker.global_position + Vector3(0.0, 0.0, 1.0)
+		for _i: int in range(4):
+			await physics_frame
+		_assert_eq(str(alden.call("get_current_prompt")), "Examinar Marco de Pedravale", "InteractSensor detects marker prompt")
+		_assert_true(bool(alden.call("try_interact")), "try_interact invokes marker")
+		_assert_eq(interacted_count[0], 1, "marker interacted signal fired once")
+		_assert_eq(int(marker.get("interact_count")), 1, "marker interact_count incremented")
+		marker.disconnect("interacted", on_interacted)
+
+	pg.queue_free()
+	await process_frame
+	return true
+
+
+func test_combat_feedback_hitstop_and_trauma() -> bool:
+	var fb_script: GDScript = load("res://scripts/core/combat_feedback.gd") as GDScript
+	var rig_script: GDScript = load("res://scripts/core/pixel_camera_rig.gd") as GDScript
+	_assert_true(fb_script != null and rig_script != null, "CombatFeedback and PixelCameraRig scripts load")
+	if fb_script == null or rig_script == null:
+		return true
+
+	var rig: Node3D = rig_script.new() as Node3D
+	var fb: Node = fb_script.new() as Node
+	root.add_child(rig)
+	root.add_child(fb)
+	fb.set("camera_rig", rig)
+	Engine.time_scale = 1.0
+
+	fb.call("hit_stop", 0.08, 0.05)
+	_assert_true(bool(fb.call("is_hit_stop_active")), "first hit_stop active")
+	_assert_true(Engine.time_scale < 0.1, "Engine.time_scale slowed by hit_stop")
+
+	fb.call("step_realtime_for_test", 0.03)
+	fb.call("hit_stop", 0.12, 0.05)
+	fb.call("step_realtime_for_test", 0.06)
+	_assert_true(bool(fb.call("is_hit_stop_active")), "overlapping hit_stop keeps longer deadline")
+	fb.call("step_realtime_for_test", 0.08)
+	_assert_true(not bool(fb.call("is_hit_stop_active")), "hit_stop ended after deadline")
+	_assert_eq(Engine.time_scale, 1.0, "Engine.time_scale restored to 1.0")
+
+	fb.call("add_trauma", 0.6)
+	fb.call("step_realtime_for_test", 0.5)
+	_assert_eq(float(fb.call("get_trauma")), 0.0, "trauma decays to 0.0")
+	_assert_eq(rig.get("shake_offset"), Vector2.ZERO, "camera shake_offset reset to ZERO")
+
+	# Freeing mid-hit-stop must restore Engine.time_scale unconditionally.
+	fb.call("hit_stop", 0.5, 0.05)
+	fb.queue_free()
+	rig.queue_free()
+	await process_frame
+	_assert_eq(Engine.time_scale, 1.0, "freeing CombatFeedback mid-hit-stop restores time_scale")
+	Engine.time_scale = 1.0
+	return true
+
+
+func test_hud_event_driven_and_layout_multi_size() -> bool:
+	_gs.call("reset")
+	var packed: PackedScene = load("res://scenes/ui/hud.tscn") as PackedScene
+	_assert_true(packed != null, "hud.tscn loads")
+	if packed == null:
+		return true
+
+	var sizes: Array[Vector2i] = [
+		Vector2i(1280, 720),
+		Vector2i(1920, 1080),
+		Vector2i(1536, 648),
+	]
+	for vp_size: Vector2i in sizes:
+		var vp: SubViewport = SubViewport.new()
+		vp.size = vp_size
+		root.add_child(vp)
+		var hud: Control = packed.instantiate() as Control
+		vp.add_child(hud)
+		await process_frame
+		await process_frame
+
+		_gs.call("modify_hp", -25)
+		_gs.call("modify_stamina", -30)
+		_gs.call("modify_morale", 10)
+		_gs.call("unlock_objective", "escoltar_ate_pedravale")
+		hud.call("_on_lantern_toggled", false)
+		hud.call("_on_interactable_changed", "Falar com Garrick", null)
+		await process_frame
+		await process_frame
+
+		var hp_lbl: Label = hud.get_node("%HPLabel") as Label
+		var stam_lbl: Label = hud.get_node("%StaminaLabel") as Label
+		var mor_lbl: Label = hud.get_node("%MoraleLabel") as Label
+		var obj_lbl: Label = hud.get_node("%ObjectiveLabel") as Label
+		var lantern_lbl: Label = hud.get_node("%LanternLabel") as Label
+		var prompt_lbl: Label = hud.get_node("%PromptLabel") as Label
+
+		_assert_eq(hp_lbl.text, "HP 75/100", "HUD HP updated at %s" % str(vp_size))
+		_assert_eq(stam_lbl.text, "Vigor 70/100", "HUD Stamina updated at %s" % str(vp_size))
+		_assert_eq(mor_lbl.text, "Vontade 60/100", "HUD Morale updated at %s" % str(vp_size))
+		_assert_true(obj_lbl.text.contains("Pedravale"), "HUD Objective updated at %s" % str(vp_size))
+		_assert_true(lantern_lbl.text.contains("Apagado"), "HUD Lantern updated at %s" % str(vp_size))
+		_assert_eq(prompt_lbl.text, "[E] Falar com Garrick", "HUD Prompt updated at %s" % str(vp_size))
+
+		var screen_rect: Rect2 = Rect2(Vector2.ZERO, Vector2(vp_size))
+		for node: Node in hud.find_children("*", "Control", true, false):
+			var c: Control = node as Control
+			if c != null and c.is_visible_in_tree():
+				_assert_true(
+					screen_rect.encloses(c.get_global_rect()),
+					"HUD control %s fits inside %s (%s)" % [c.name, str(vp_size), str(c.get_global_rect())]
+				)
+				_assert_eq(
+					c.mouse_filter,
+					Control.MOUSE_FILTER_IGNORE,
+					"HUD control %s ignores mouse clicks" % c.name
+				)
+
+		vp.queue_free()
+		await process_frame
+		_gs.call("reset")
+
 	return true
