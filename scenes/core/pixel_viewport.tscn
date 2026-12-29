@@ -57,6 +57,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+mouse_filter = 2
 script = ExtResource("1_pv")
 
 [node name="LetterboxBg" type="ColorRect" parent="."]
@@ -66,6 +67,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+mouse_filter = 2
 color = Color(0.0431373, 0.0509804, 0.0588235, 1)
 
 [node name="PixelDisplay" type="TextureRect" parent="."]
@@ -77,12 +79,13 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+mouse_filter = 2
 expand_mode = 1
 stretch_mode = 5
 
 [node name="SubViewport" type="SubViewport" parent="."]
 own_world_3d = true
-handle_input_locally = false
+handle_input_locally = true
 msaa_3d = 0
 screen_space_aa = 0
 canvas_item_default_texture_filter = 0

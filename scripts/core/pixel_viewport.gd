@@ -75,6 +75,13 @@ var _game_state: Node = null
 
 
 func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg: Control = get_node_or_null("LetterboxBg") as Control
+	if bg != null:
+		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pixel_display.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	sub_viewport.handle_input_locally = true
 	sub_viewport.msaa_3d = Viewport.MSAA_DISABLED
 	sub_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	sub_viewport.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
@@ -90,6 +97,28 @@ func _ready() -> void:
 	if _game_state != null and _game_state.has_signal("atmosphere_changed"):
 		if not _game_state.is_connected("atmosphere_changed", _on_game_state_atmosphere_changed):
 			_game_state.connect("atmosphere_changed", _on_game_state_atmosphere_changed)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if sub_viewport == null or event == null:
+		return
+	var forwarded: InputEvent = event
+	if event is InputEventMouse:
+		var mouse_ev: InputEventMouse = event.duplicate() as InputEventMouse
+		var remapped: Vector2 = screen_to_viewport_pos((event as InputEventMouse).position)
+		mouse_ev.position = remapped
+		mouse_ev.global_position = remapped
+		forwarded = mouse_ev
+	sub_viewport.push_input(forwarded, true)
+	if sub_viewport.is_input_handled():
+		var root_vp: Viewport = get_viewport()
+		if root_vp != null:
+			root_vp.set_input_as_handled()
+
+
+func get_mouse_screen_position() -> Vector2:
+	var vp: Viewport = get_viewport()
+	return vp.get_mouse_position() if vp != null else Vector2.ZERO
 
 
 func _exit_tree() -> void:

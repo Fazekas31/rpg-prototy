@@ -342,7 +342,7 @@ func _resolve_attack_direction(explicit_dir: Vector3) -> Vector3:
 		return Vector3(right_stick.x, 0.0, right_stick.y).normalized()
 
 	if _has_mouse_moved and pixel_viewport != null and is_inside_tree():
-		var mouse_pos: Vector2 = get_viewport().get_mouse_position()
+		var mouse_pos: Vector2 = pixel_viewport.get_mouse_screen_position()
 		var hit: Dictionary = pixel_viewport.raycast_ground_plane(mouse_pos, global_position.y)
 		if bool(hit.get("hit", false)):
 			var hit_pos: Vector3 = hit.get("position", global_position) as Vector3

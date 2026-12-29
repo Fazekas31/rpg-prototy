@@ -58,6 +58,7 @@ func _run_all() -> void:
 		"test_grid_system_farming_stages_campfire_and_persistence",
 		"test_grid_system_construction_buildings_and_blocking",
 		"test_vertical_slice_e2e_map01_to_corwin_climax",
+		"test_pixel_viewport_forwards_real_input_events",
 	]
 
 	for test_name: String in tests:
@@ -1808,5 +1809,86 @@ func test_vertical_slice_e2e_map01_to_corwin_climax() -> bool:
 	_remove_save_bundle(TEST_SAVE_PATH)
 	_gs.call("reset")
 	return true
+
+
+func test_pixel_viewport_forwards_real_input_events() -> bool:
+	_gs.call("reset")
+	var road_packed: PackedScene = load("res://scenes/maps/estrada_bosque.tscn") as PackedScene
+	var road: Node = road_packed.instantiate()
+	root.add_child(road)
+	await process_frame
+	await physics_frame
+
+	var alden: CharacterBody3D = road.call("get_player") as CharacterBody3D
+	var hud: Control = road.get_node("UILayer/HUD") as Control
+	var lantern_lbl: Label = hud.get_node("%LanternLabel") as Label
+	_assert_eq(bool(_gs.get("lantern_lit")), true, "input test starts with lantern lit")
+
+	# Pressiona L via root.push_input -> deve alcançar Alden dentro do SubViewport.
+	var ev_l_off: InputEventKey = InputEventKey.new()
+	ev_l_off.physical_keycode = KEY_L
+	ev_l_off.pressed = true
+	root.push_input(ev_l_off)
+	await process_frame
+	_assert_eq(bool(_gs.get("lantern_lit")), false, "root push_input(KEY_L) turned lantern off")
+	_assert_true(lantern_lbl.text.contains("Apagado"), "HUD lantern label updated to Apagado")
+
+	var ev_l_on: InputEventKey = InputEventKey.new()
+	ev_l_on.physical_keycode = KEY_L
+	ev_l_on.pressed = true
+	root.push_input(ev_l_on)
+	await process_frame
+	_assert_eq(bool(_gs.get("lantern_lit")), true, "root push_input(KEY_L) turned lantern back on")
+
+	# Clique esquerdo via root.push_input -> PixelDisplay não pode engolir; Alden deve atacar.
+	var stam_before: int = int(_gs.get("stamina"))
+	var ev_click: InputEventMouseButton = InputEventMouseButton.new()
+	ev_click.button_index = MOUSE_BUTTON_LEFT
+	ev_click.pressed = true
+	ev_click.position = Vector2(640.0, 360.0)
+	ev_click.global_position = Vector2(640.0, 360.0)
+	root.push_input(ev_click)
+	await process_frame
+	_assert_true(bool(alden.call("is_attacking")), "root push_input(MOUSE_BUTTON_LEFT) triggers Alden attack")
+	_assert_true(int(_gs.get("stamina")) < stam_before, "attack via root click consumed stamina")
+
+	road.queue_free()
+	await process_frame
+
+	# Pedravale: teclas F e B devem alcançar GridSystem dentro do SubViewport.
+	_gs.call("reset")
+	var ped_packed: PackedScene = load("res://scenes/maps/pedravale.tscn") as PackedScene
+	var ped: Node = ped_packed.instantiate()
+	root.add_child(ped)
+	await process_frame
+	await physics_frame
+
+	var grid: Node3D = ped.call("get_grid_system") as Node3D
+	var ev_f: InputEventKey = InputEventKey.new()
+	ev_f.physical_keycode = KEY_F
+	ev_f.pressed = true
+	root.push_input(ev_f)
+	await process_frame
+	_assert_eq(str(grid.call("get_mode_name")), "farm", "root push_input(KEY_F) opens farm mode")
+
+	var ev_b: InputEventKey = InputEventKey.new()
+	ev_b.physical_keycode = KEY_B
+	ev_b.pressed = true
+	root.push_input(ev_b)
+	await process_frame
+	_assert_eq(str(grid.call("get_mode_name")), "build", "root push_input(KEY_B) switches to build mode")
+
+	var ev_b2: InputEventKey = InputEventKey.new()
+	ev_b2.physical_keycode = KEY_B
+	ev_b2.pressed = true
+	root.push_input(ev_b2)
+	await process_frame
+	_assert_eq(str(grid.call("get_mode_name")), "none", "root push_input(KEY_B) closes build mode")
+
+	ped.queue_free()
+	await process_frame
+	_gs.call("reset")
+	return true
+
 
 

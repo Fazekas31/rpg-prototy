@@ -695,7 +695,7 @@ func _update_cursor_from_input(force_emit: bool = false) -> void:
 	var found: bool = false
 
 	if _has_mouse_moved and is_instance_valid(pixel_viewport) and is_inside_tree():
-		var hit: Dictionary = pixel_viewport.raycast_ground_plane(get_viewport().get_mouse_position(), 0.0)
+		var hit: Dictionary = pixel_viewport.raycast_ground_plane(pixel_viewport.get_mouse_screen_position(), 0.0)
 		if bool(hit.get("hit", false)):
 			target_world = hit.get("position", Vector3.ZERO) as Vector3
 			found = true
