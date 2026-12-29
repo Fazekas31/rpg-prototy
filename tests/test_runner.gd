@@ -56,6 +56,8 @@ func _run_all() -> void:
 		"test_estrada_bosque_vertical_flow_and_portal",
 		"test_pedravale_pacing_garrick_and_salvage_economy",
 		"test_grid_system_farming_stages_campfire_and_persistence",
+		"test_grid_system_construction_buildings_and_blocking",
+		"test_vertical_slice_e2e_map01_to_corwin_climax",
 	]
 
 	for test_name: String in tests:
@@ -256,6 +258,15 @@ func test_json_databases_cross_references() -> bool:
 		_assert_true(
 			bool(_inv.call("has_item_def", str(cdef.get("harvest_item_id", "")))),
 			"crop %s harvest_item_id exists" % crop_id
+		)
+
+	for bid_var: Variant in buildings_db.keys():
+		var bid: String = str(bid_var)
+		var bdef: Dictionary = _inv.call("get_building_def", bid) as Dictionary
+		var scene_path: String = str(bdef.get("scene_path", ""))
+		_assert_true(
+			not scene_path.is_empty() and ResourceLoader.exists(scene_path),
+			"building %s scene_path exists: %s" % [bid, scene_path]
 		)
 	return true
 
@@ -1506,4 +1517,296 @@ func test_grid_system_farming_stages_campfire_and_persistence() -> bool:
 	_remove_save_bundle(TEST_SAVE_PATH)
 	_gs.call("reset")
 	return true
+
+
+# --- Fase 3 / Ticket #7 tests (Construção, Investida Noturna, Corwin e E2E Vertical Slice) ---
+
+func test_grid_system_construction_buildings_and_blocking() -> bool:
+	_remove_save_bundle(TEST_SAVE_PATH)
+	_gs.call("reset")
+
+	var ped_packed: PackedScene = load("res://scenes/maps/pedravale.tscn") as PackedScene
+	_assert_true(ped_packed != null, "pedravale.tscn loads for construction test")
+	if ped_packed == null:
+		return true
+
+	var ped: Node = ped_packed.instantiate()
+	root.add_child(ped)
+	await process_frame
+	await physics_frame
+
+	var alden: CharacterBody3D = ped.call("get_player") as CharacterBody3D
+	var grid: Node3D = ped.call("get_grid_system") as Node3D
+	var hud: Control = ped.call("get_hud") as Control
+	var forge_ruins: Node3D = ped.call("get_forge_ruins") as Node3D
+	var rurik: Node3D = ped.call("get_rurik_visual") as Node3D
+	var mode_lbl: Label = hud.get_node("%ModeLabel") as Label
+
+	_assert_true(bool(grid.call("is_build_mode_enabled")), "build mode enabled in Pedravale")
+	_assert_true(forge_ruins != null and rurik != null, "forge ruins and Rurik visual present")
+
+	# Alternância do modo Construção (B) trava ações de combate e atualiza HUD.
+	grid.call("toggle_build_mode")
+	_assert_eq(str(grid.call("get_mode_name")), "build", "build mode active")
+	_assert_eq(bool(alden.get("allow_combat_actions")), false, "combat muted in build mode")
+	_assert_true(mode_lbl.text.contains("Construção"), "HUD displays Construção mode")
+	grid.call("toggle_build_mode")
+	_assert_eq(str(grid.call("get_mode_name")), "none", "build mode closed")
+	_assert_eq(bool(alden.get("allow_combat_actions")), true, "combat restored outside build mode")
+
+	# Sem recursos suficientes -> falha atômica sem descontar nenhum material.
+	_inv.call("add_item", "tabua_carroca", 3)
+	_assert_eq(str(grid.call("place_building", "forja_rurik", Vector2i(5, -3))), "insufficient_resources", "forge rejected without full materials")
+	_assert_eq(int(_inv.call("get_resource_count", "wood")), 3, "failed build did not consume partial wood")
+	_assert_eq(str(grid.call("place_building", "palicada_madeira", Vector2i(-4, 4))), "invalid_placement", "palisade rejected in farm_zone")
+
+	# Concede materiais suficientes (10 madeira, 10 pedra, 4 ferro).
+	_inv.call("add_item", "tabua_carroca", 7)
+	_inv.call("add_item", "pedra_bruta", 10)
+	_inv.call("add_item", "sucata_ferro", 4)
+
+	# Snap automático a partir do centro de forge_site (6, -2) -> origem (5, -3).
+	var snapped_origin: Vector2i = grid.call("resolve_build_origin", Vector2i(6, -2), "forja_rurik") as Vector2i
+	_assert_eq(snapped_origin, Vector2i(5, -3), "resolve_build_origin snaps center of forge_site to (5, -3)")
+
+	var morale_before: int = int(_gs.get("morale"))
+	_assert_eq(str(grid.call("place_building", "forja_rurik", snapped_origin)), "built", "forja_rurik built cleanly")
+	await process_frame
+	_assert_eq(int(_inv.call("get_resource_count", "wood")), 4, "forge consumed 6 wood")
+	_assert_eq(int(_inv.call("get_resource_count", "stone")), 0, "forge consumed 10 stone")
+	_assert_eq(int(_inv.call("get_resource_count", "iron")), 0, "forge consumed 4 iron")
+	_assert_eq(int(_gs.get("morale")), morale_before + 15, "forge granted +15 morale")
+	_assert_true(not forge_ruins.visible, "ForgeRuins hidden after rebuild")
+	_assert_eq(bool(_gs.call("get_flag", "forge_rebuilt", false)), true, "forge_rebuilt flag set")
+	_assert_eq(str(grid.call("place_building", "forja_rurik", Vector2i(5, -3))), "already_built", "unique forge cannot be built twice")
+
+	var forge_node: Node3D = grid.call("get_building_node", "forja_rurik") as Node3D
+	_assert_true(forge_node != null, "ForgeRurik instance spawned")
+	if forge_node != null:
+		_assert_true(bool(forge_node.call("is_lit")), "ForgeRurik hearth light is lit")
+		_assert_true(bool(forge_node.call("is_smoke_emitting")), "ForgeRurik chimney smoke emitting")
+		var anchor: Vector3 = forge_node.call("get_rurik_anchor_world_pos") as Vector3
+		_assert_true(rurik.global_position.distance_to(anchor) < 0.05, "Rurik relocated to forge anvil")
+
+	# Constrói Paliçada Defensiva (2x1) no perímetro nordeste -> dispara investida noturna.
+	var raid_events: Array[int] = [0]
+	var on_raid: Callable = func(cnt: int) -> void:
+		raid_events[0] = cnt
+	ped.connect("night_raid_started", on_raid)
+	_assert_eq(str(grid.call("place_building", "palicada_madeira", Vector2i(3, -8))), "built", "palicada_madeira built")
+	await physics_frame
+	_assert_eq(int(_inv.call("get_resource_count", "wood")), 0, "palisade consumed 4 wood")
+	_assert_eq(raid_events[0], 2, "night raid started with 2 raiders")
+	_assert_eq(bool(ped.call("is_night_raid_active")), true, "night raid marked active")
+	_assert_eq(str(_gs.get("atmosphere_state")), "night_raid", "atmosphere shifted to night_raid")
+
+	var pal_node: StaticBody3D = grid.call("get_building_node", "palicada_madeira") as StaticBody3D
+	_assert_true(pal_node != null and bool(pal_node.call("blocks_enemies")), "PalisadeWall blocks enemies")
+
+	# Verifica fisicamente que um batedor orc é bloqueado pela Paliçada Defensiva.
+	var orc_packed: PackedScene = load("res://scenes/entities/orc_scout.tscn") as PackedScene
+	var test_orc: CharacterBody3D = orc_packed.instantiate() as CharacterBody3D
+	test_orc.name = "BlockerProbeOrc"
+	test_orc.position = Vector3(3.5, 0.0, -9.2)
+	var patrol: Array[Vector3] = [Vector3(3.5, 0.0, -6.0)]
+	test_orc.set("patrol_points", patrol)
+	test_orc.set("detect_range", 0.0)
+	var world_root: Node3D = (ped.get_node("PixelViewport") as Control).call("get_world_root") as Node3D
+	world_root.add_child(test_orc)
+	for _i: int in range(50):
+		await physics_frame
+	_assert_true(
+		test_orc.global_position.z < -8.2,
+		"PalisadeWall physically blocked orc scout (z=%.2f)" % test_orc.global_position.z
+	)
+	test_orc.queue_free()
+
+	# Salva, recarrega em nova instância e confirma construções restauradas.
+	_assert_eq(int(_gs.call("save_game", TEST_SAVE_PATH)), OK, "saved built village state")
+	ped.disconnect("night_raid_started", on_raid)
+	ped.queue_free()
+	await process_frame
+
+	_gs.call("reset")
+	_assert_eq(int(_gs.call("load_game", TEST_SAVE_PATH)), OK, "loaded built village state")
+	var ped_reload: Node = ped_packed.instantiate()
+	root.add_child(ped_reload)
+	await process_frame
+	await physics_frame
+	var grid_r: Node3D = ped_reload.call("get_grid_system") as Node3D
+	var forge_r: Node3D = grid_r.call("get_building_node", "forja_rurik") as Node3D
+	var pal_r: Node3D = grid_r.call("get_building_node", "palicada_madeira") as Node3D
+	_assert_true(forge_r != null and pal_r != null, "ForgeRurik and PalisadeWall restored on reload")
+	_assert_true(not (ped_reload.call("get_forge_ruins") as Node3D).visible, "ForgeRuins stayed hidden on reload")
+
+	ped_reload.queue_free()
+	await process_frame
+	_remove_save_bundle(TEST_SAVE_PATH)
+	_gs.call("reset")
+	return true
+
+
+func test_vertical_slice_e2e_map01_to_corwin_climax() -> bool:
+	var default_save: String = str(_gs.get("DEFAULT_SAVE_PATH"))
+	_remove_save_bundle(default_save)
+	_remove_save_bundle(TEST_SAVE_PATH)
+	_gs.call("reset")
+
+	# 1. Mapa 01 — Estrada do Bosque: derrota 2 orcs, fala com Rurik/Maren (pragmatic), cruza ponte.
+	var road_packed: PackedScene = load("res://scenes/maps/estrada_bosque.tscn") as PackedScene
+	var road: Node = road_packed.instantiate()
+	root.add_child(road)
+	await process_frame
+	await physics_frame
+
+	var alden_m1: CharacterBody3D = road.call("get_player") as CharacterBody3D
+	for orc_var: Variant in road.call("get_orc_scouts") as Array:
+		(orc_var as CharacterBody3D).call("take_damage", 999, Vector3.ZERO, alden_m1)
+	await physics_frame
+	(road.call("get_wagon_npc") as Area3D).call("interact", alden_m1)
+	_assert_true(bool(_dlg.call("select_choice", 1)), "E2E picked pragmatic tone at wagon")
+	_assert_true(bool(_dlg.call("advance")), "E2E advanced maren_speaks")
+	_assert_true(bool(_dlg.call("advance")), "E2E finished carroca_intro")
+
+	var bridge_portal: Area3D = road.call("get_bridge_portal") as Area3D
+	bridge_portal.set("dry_run_transition", true)
+	bridge_portal.call("interact", alden_m1)
+	road.queue_free()
+	await process_frame
+
+	# 2. Mapa 02 — Pedravale: Garrick, escombros, agricultura, fogueira, Forja e Paliçada.
+	var ped_packed: PackedScene = load("res://scenes/maps/pedravale.tscn") as PackedScene
+	var ped: Node = ped_packed.instantiate()
+	root.add_child(ped)
+	await process_frame
+	await physics_frame
+
+	ped.set("climax_save_path_override", TEST_SAVE_PATH)
+	var alden_m2: CharacterBody3D = ped.call("get_player") as CharacterBody3D
+	var grid: Node3D = ped.call("get_grid_system") as Node3D
+	var campfire: Area3D = ped.call("get_campfire") as Area3D
+	campfire.set("save_path_override", TEST_SAVE_PATH)
+
+	_assert_eq(str(ped.call("get_spawn_used")), "bridge_south", "E2E arrived at bridge_south")
+	_assert_eq(str(_gs.get("atmosphere_state")), "dusk_hub", "E2E Pedravale starts in dusk_hub")
+
+	# Fala com Garrick.
+	(ped.call("get_garrick_npc") as Area3D).call("interact", alden_m2)
+	var guard: int = 0
+	while bool(_dlg.call("is_active")) and guard < 20:
+		guard += 1
+		var ch: Array = _dlg.call("get_available_choices") as Array
+		if not ch.is_empty():
+			_dlg.call("select_choice", 0)
+		else:
+			_dlg.call("advance")
+
+	# Coleta os 2 escombros da forja.
+	(ped.call("get_salvage_pile", "rubble_forge_west") as Area3D).call("interact", alden_m2)
+	(ped.call("get_salvage_pile", "rubble_forge_east") as Area3D).call("interact", alden_m2)
+
+	# Planta e rega Trigo + Raiz de Prata e descansa na fogueira.
+	grid.call("toggle_farm_mode")
+	grid.call("select_slot", 1)
+	grid.call("interact_farm_cell", Vector2i(-4, 4))
+	grid.call("interact_farm_cell", Vector2i(-4, 4))
+	grid.call("interact_farm_cell", Vector2i(-4, 4))
+	grid.call("select_slot", 2)
+	grid.call("interact_farm_cell", Vector2i(-3, 4))
+	grid.call("interact_farm_cell", Vector2i(-3, 4))
+	grid.call("interact_farm_cell", Vector2i(-3, 4))
+	campfire.call("interact", alden_m2)
+	_assert_eq(int(grid.call("get_crop_visual_stage", Vector2i(-4, 4))), 1, "E2E wheat sprouted after campfire rest")
+	_assert_eq(int(grid.call("get_crop_visual_stage", Vector2i(-3, 4))), 1, "E2E silver herb sprouted after campfire rest")
+
+	# Entra em Construção e ergue Forja de Rurik e Paliçada Defensiva.
+	grid.call("toggle_build_mode")
+	_assert_eq(str(grid.call("place_building", "forja_rurik", Vector2i(5, -3))), "built", "E2E built forja_rurik")
+	_assert_eq(str(grid.call("place_building", "palicada_madeira", Vector2i(3, -8))), "built", "E2E built palicada_madeira")
+	await physics_frame
+
+	# 3. Investida noturna automática -> chuva + 2 batedores orcs -> repelir.
+	_assert_eq(str(grid.call("get_mode_name")), "none", "E2E exited build mode when raid began")
+	_assert_eq(str(_gs.get("atmosphere_state")), "night_raid", "E2E atmosphere is night_raid")
+	var rain: GPUParticles3D = ped.get_node("PixelViewport/SubViewport/RainParticles") as GPUParticles3D
+	_assert_true(rain.emitting, "E2E rain emitting during night_raid")
+
+	var raiders: Array = ped.call("get_raid_orcs") as Array
+	_assert_eq(raiders.size(), 2, "E2E spawned 2 night raid orcs")
+	for r_var: Variant in raiders:
+		(r_var as CharacterBody3D).call("take_damage", 999, Vector3.ZERO, alden_m2)
+	await physics_frame
+
+	_assert_eq(bool(ped.call("is_night_raid_active")), false, "E2E night raid repelled")
+	_assert_true(bool(_gs.call("is_encounter_defeated", "pedravale_night_raid")), "E2E raid persisted as defeated")
+	_assert_eq(str(_gs.call("get_objective_status", "defender_pedravale")), "completed", "E2E defender_pedravale completed")
+	_assert_eq(str(_gs.get("atmosphere_state")), "campfire_climax", "E2E shifted to campfire_climax")
+
+	# 4. Chegada de Corwin caminhando do portão sul até a fogueira + corwin_chegada.json.
+	var corwin: Area3D = ped.call("get_corwin_npc") as Area3D
+	_assert_true(corwin != null, "E2E Corwin spawned after raid + forge")
+	_assert_true(bool(corwin.call("is_walking")), "E2E Corwin begins walking from south gate")
+	var start_z: float = corwin.position.z
+	for _i: int in range(30):
+		await physics_frame
+	_assert_true(corwin.position.z < start_z - 0.5, "E2E Corwin walks toward campfire")
+	corwin.call("snap_to_target")
+	_assert_true(bool(corwin.call("has_arrived")), "E2E Corwin arrived at campfire")
+
+	var finished_flag: Array[bool] = [false]
+	var on_finish: Callable = func() -> void:
+		finished_flag[0] = true
+	ped.connect("vertical_slice_finished", on_finish)
+
+	corwin.call("interact", alden_m2)
+	_assert_true(bool(_dlg.call("is_active")), "E2E Corwin opened corwin_chegada")
+	var saw_pragmatic: bool = false
+	var c_guard: int = 0
+	while bool(_dlg.call("is_active")) and c_guard < 20:
+		c_guard += 1
+		if str(_dlg.call("get_current_node_id")) == "tone_pragmatic":
+			saw_pragmatic = true
+		var c_choices: Array = _dlg.call("get_available_choices") as Array
+		if not c_choices.is_empty():
+			_dlg.call("select_choice", 0)
+		else:
+			_dlg.call("advance")
+
+	_assert_true(saw_pragmatic, "E2E Corwin reacted to pragmatic alden_tone")
+	_assert_eq(str(_gs.call("get_objective_status", "reerguer_pedravale")), "completed", "E2E reerguer_pedravale completed")
+	_assert_eq(str(_gs.call("get_objective_status", "falar_com_corwin")), "completed", "E2E falar_com_corwin completed")
+	_assert_eq(str(_gs.call("get_objective_status", "buscar_elfos_mata_batedores")), "active", "E2E next act objective unlocked")
+	_assert_eq(bool(_gs.call("get_flag", "vertical_slice_completed", false)), true, "E2E vertical_slice_completed flag set")
+	_assert_true(finished_flag[0], "E2E vertical_slice_finished signal emitted")
+	_assert_true(FileAccess.file_exists(TEST_SAVE_PATH), "E2E climax auto-save written")
+
+	ped.disconnect("vertical_slice_finished", on_finish)
+	ped.queue_free()
+	await process_frame
+
+	# 5. Reload completo do save de clímax em nova instância de Pedravale.
+	_gs.call("reset")
+	_assert_eq(int(_gs.call("load_game", TEST_SAVE_PATH)), OK, "E2E climax save loaded")
+	var ped_final: Node = ped_packed.instantiate()
+	root.add_child(ped_final)
+	await process_frame
+	await physics_frame
+
+	var grid_f: Node3D = ped_final.call("get_grid_system") as Node3D
+	var corwin_f: Area3D = ped_final.call("get_corwin_npc") as Area3D
+	_assert_eq(str(_gs.get("atmosphere_state")), "campfire_climax", "E2E climax atmosphere preserved")
+	_assert_true(grid_f.call("get_building_node", "forja_rurik") != null, "E2E forge preserved")
+	_assert_true(grid_f.call("get_building_node", "palicada_madeira") != null, "E2E palisade preserved")
+	_assert_eq(int(grid_f.call("get_crop_visual_stage", Vector2i(-4, 4))), 1, "E2E wheat crop preserved")
+	_assert_eq(int(grid_f.call("get_crop_visual_stage", Vector2i(-3, 4))), 1, "E2E herb crop preserved")
+	_assert_true(corwin_f != null and bool(corwin_f.call("has_arrived")), "E2E Corwin restored at campfire")
+	_assert_eq(bool(ped_final.call("is_night_raid_active")), false, "E2E raid does not re-trigger after reload")
+
+	ped_final.queue_free()
+	await process_frame
+	_remove_save_bundle(default_save)
+	_remove_save_bundle(TEST_SAVE_PATH)
+	_gs.call("reset")
+	return true
+
 

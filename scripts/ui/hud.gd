@@ -8,6 +8,8 @@ const OBJECTIVE_LABELS: Dictionary = {
 	"investigar_carroca": "Seguir a estrada e investigar a carroça emboscada",
 	"escoltar_ate_pedravale": "Escoltar Rurik e Maren até Pedravale",
 	"reerguer_pedravale": "Reerguer a Forja, a Paliçada e cultivar o canteiro",
+	"defender_pedravale": "Repelir a investida noturna nos limites de Pedravale",
+	"falar_com_corwin": "Conversar com Corwin junto à fogueira central",
 	"buscar_elfos_mata_batedores": "Seguir para a Mata dos Batedores atrás dos elfos",
 }
 
@@ -220,7 +222,7 @@ func _refresh_mode_label() -> void:
 			mode_label.text = "Construção [B]: %s[1] Forja  %s[2] Paliçada" % [b1, b2]
 		_:
 			if build_enabled:
-				mode_label.text = "Modo: Exploração  [F] Agricultura  [B] Construção"
+				mode_label.text = "Modo: Normal  [F] Agricultura  [B] Construção"
 			else:
 				mode_label.text = "Modo: Exploração  [F] Agricultura"
 

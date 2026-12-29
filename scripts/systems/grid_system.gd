@@ -10,6 +10,8 @@ signal cursor_changed(cell: Vector2i, valid: bool, prompt_text: String)
 signal crop_changed(cell: Vector2i, crop_state: Dictionary)
 signal crop_harvested(cell: Vector2i, item_id: String, amount: int)
 signal farm_action_feedback(cell: Vector2i, action: String, message: String)
+signal building_placed(building_id: String, origin_cell: Vector2i, node: Node3D)
+signal build_action_feedback(cell: Vector2i, action: String, message: String)
 
 enum Mode {
 	NONE,
@@ -38,13 +40,21 @@ var _cursor_prompt: String = ""
 var _zones: Dictionary = {}
 # cell_key -> building_id
 var _occupied_buildings: Dictionary = {}
+# instance_key ("building_id@x,y") -> Node3D
+var _building_nodes: Dictionary = {}
 # cell_key -> { "crop_id": String, "stage": int, "watered": bool, "elapsed": float }
 var _crops: Dictionary = {}
 # cell_key -> Node3D visual root
 var _crop_visuals: Dictionary = {}
 
 var _crops_root: Node3D = null
+var _buildings_root: Node3D = null
 var _cursor_root: Node3D = null
+var _cursor_fill_mi: MeshInstance3D = null
+var _cursor_edge_n: MeshInstance3D = null
+var _cursor_edge_s: MeshInstance3D = null
+var _cursor_edge_w: MeshInstance3D = null
+var _cursor_edge_e: MeshInstance3D = null
 var _cursor_fill_mat: StandardMaterial3D = null
 var _cursor_frame_mat: StandardMaterial3D = null
 
@@ -55,6 +65,10 @@ func _ready() -> void:
 	_crops_root = Node3D.new()
 	_crops_root.name = "CropsVisualRoot"
 	add_child(_crops_root)
+
+	_buildings_root = Node3D.new()
+	_buildings_root.name = "BuildingsVisualRoot"
+	add_child(_buildings_root)
 
 	_init_materials()
 	_build_cursor_visual()
@@ -105,6 +119,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _mode == Mode.FARM and (event.is_action_pressed("attack") or event.is_action_pressed("interact")):
 		get_viewport().set_input_as_handled()
 		interact_farm_cell(_cursor_cell)
+	elif _mode == Mode.BUILD and (event.is_action_pressed("attack") or event.is_action_pressed("interact")):
+		get_viewport().set_input_as_handled()
+		var bid: String = get_selected_building_id()
+		place_building(bid, resolve_build_origin(_cursor_cell, bid))
 
 
 func _process(delta: float) -> void:
@@ -260,6 +278,143 @@ func get_selected_slot() -> int:
 
 func get_selected_seed_id() -> String:
 	return FARM_SLOTS[clampi(_selected_slot - 1, 0, FARM_SLOTS.size() - 1)]
+
+
+func get_selected_building_id() -> String:
+	return BUILD_SLOTS[clampi(_selected_slot - 1, 0, BUILD_SLOTS.size() - 1)]
+
+
+func _get_building_grid_size(bdef: Dictionary) -> Vector2i:
+	var gs_var: Variant = bdef.get("grid_size", [1, 1])
+	if gs_var is Array and (gs_var as Array).size() >= 2:
+		var arr: Array = gs_var as Array
+		return Vector2i(maxi(1, int(arr[0])), maxi(1, int(arr[1])))
+	return Vector2i(1, 1)
+
+
+func get_footprint_center_world(origin: Vector2i, grid_size: Vector2i, y_offset: float = 0.0) -> Vector3:
+	return Vector3(
+		(float(origin.x) + float(grid_size.x - 1) * 0.5) * CELL_SIZE,
+		y_offset,
+		(float(origin.y) + float(grid_size.y - 1) * 0.5) * CELL_SIZE
+	)
+
+
+func resolve_build_origin(cursor_cell: Vector2i, building_id: String) -> Vector2i:
+	var bdef: Dictionary = InventoryManager.get_building_def(building_id)
+	if bdef.is_empty():
+		return cursor_cell
+	var gsize: Vector2i = _get_building_grid_size(bdef)
+	var req_zone: String = str(bdef.get("build_zone", ""))
+
+	if can_place_footprint(cursor_cell, gsize, req_zone):
+		return cursor_cell
+
+	var centered: Vector2i = Vector2i(cursor_cell.x - gsize.x / 2, cursor_cell.y - gsize.y / 2)
+	if can_place_footprint(centered, gsize, req_zone):
+		return centered
+
+	if req_zone.is_empty() or get_cell_zone(cursor_cell) == req_zone:
+		for ox: int in range(gsize.x):
+			for oy: int in range(gsize.y):
+				var candidate: Vector2i = Vector2i(cursor_cell.x - ox, cursor_cell.y - oy)
+				if can_place_footprint(candidate, gsize, req_zone):
+					return candidate
+	return cursor_cell
+
+
+func can_place_building(building_id: String, origin_cell: Vector2i) -> Dictionary:
+	var bdef: Dictionary = InventoryManager.get_building_def(building_id)
+	if bdef.is_empty():
+		return { "ok": false, "reason": "unknown_building" }
+	if bool(bdef.get("unique", false)) and GameState.has_building(building_id):
+		return { "ok": false, "reason": "already_built" }
+	var gsize: Vector2i = _get_building_grid_size(bdef)
+	var req_zone: String = str(bdef.get("build_zone", ""))
+	if not can_place_footprint(origin_cell, gsize, req_zone):
+		return { "ok": false, "reason": "invalid_placement" }
+	if not InventoryManager.can_afford_building(building_id):
+		return { "ok": false, "reason": "insufficient_resources" }
+	return { "ok": true, "reason": "ok" }
+
+
+func place_building(building_id: String, origin_cell: Vector2i, rotation_steps: int = 0) -> String:
+	var check: Dictionary = can_place_building(building_id, origin_cell)
+	if not bool(check.get("ok", false)):
+		var reason: String = str(check.get("reason", "invalid_placement"))
+		build_action_feedback.emit(origin_cell, reason, "Não foi possível construir")
+		return reason
+
+	if not InventoryManager.pay_building_cost(building_id):
+		build_action_feedback.emit(origin_cell, "insufficient_resources", "Recursos insuficientes")
+		return "insufficient_resources"
+
+	var bdef: Dictionary = InventoryManager.get_building_def(building_id)
+	var gsize: Vector2i = _get_building_grid_size(bdef)
+	set_footprint_occupied(origin_cell, gsize, building_id)
+	GameState.register_building(building_id, origin_cell, rotation_steps)
+
+	var morale_bonus: int = int(bdef.get("morale_bonus", 0))
+	if morale_bonus != 0:
+		GameState.modify_morale(morale_bonus)
+
+	var inst: Node3D = _spawn_building_instance(building_id, origin_cell, rotation_steps)
+
+	# Evita prender Alden dentro do colisor de uma estrutura recém-construída.
+	if is_instance_valid(player):
+		var center: Vector3 = get_footprint_center_world(origin_cell, gsize, 0.0)
+		var half_w: float = float(gsize.x) * CELL_SIZE * 0.5
+		var half_h: float = float(gsize.y) * CELL_SIZE * 0.5
+		if absf(player.global_position.x - center.x) <= half_w + 0.35 and absf(player.global_position.z - center.z) <= half_h + 0.35:
+			player.global_position.z = center.z + half_h + 0.85
+
+	_refresh_cursor_state(true)
+	_update_cursor_visual()
+	building_placed.emit(building_id, origin_cell, inst)
+	build_action_feedback.emit(origin_cell, "built", "Construído: %s" % str(bdef.get("name", building_id)))
+	return "built"
+
+
+func get_placed_buildings() -> Array[Node3D]:
+	var list: Array[Node3D] = []
+	for node_var: Variant in _building_nodes.values():
+		var n: Node3D = node_var as Node3D
+		if is_instance_valid(n):
+			list.append(n)
+	return list
+
+
+func get_building_node(building_id: String) -> Node3D:
+	for key_var: Variant in _building_nodes.keys():
+		var key: String = str(key_var)
+		if key.begins_with(building_id + "@"):
+			var n: Node3D = _building_nodes[key_var] as Node3D
+			if is_instance_valid(n):
+				return n
+	return null
+
+
+func _spawn_building_instance(building_id: String, origin_cell: Vector2i, rotation_steps: int) -> Node3D:
+	if _buildings_root == null:
+		return null
+	var bdef: Dictionary = InventoryManager.get_building_def(building_id)
+	var scene_path: String = str(bdef.get("scene_path", ""))
+	if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
+		return null
+	var packed: PackedScene = load(scene_path) as PackedScene
+	if packed == null:
+		return null
+	var inst: Node3D = packed.instantiate() as Node3D
+	if inst == null:
+		return null
+	var gsize: Vector2i = _get_building_grid_size(bdef)
+	inst.name = "%s_%d_%d" % [building_id, origin_cell.x, origin_cell.y]
+	inst.position = get_footprint_center_world(origin_cell, gsize, 0.0)
+	inst.rotation_degrees = Vector3(0.0, float(rotation_steps) * 90.0, 0.0)
+	_buildings_root.add_child(inst)
+	var inst_key: String = "%s@%d,%d" % [building_id, origin_cell.x, origin_cell.y]
+	_building_nodes[inst_key] = inst
+	return inst
 
 
 func set_cursor_cell(cell: Vector2i) -> void:
@@ -454,16 +609,20 @@ func reload_from_game_state() -> void:
 			child.queue_free()
 	_crop_visuals.clear()
 
+	if _buildings_root != null:
+		for child: Node in _buildings_root.get_children():
+			_buildings_root.remove_child(child)
+			child.queue_free()
+	_building_nodes.clear()
+
 	for rec: Dictionary in GameState.pedravale_buildings:
 		var bid: String = str(rec.get("building_id", ""))
 		var bdef: Dictionary = InventoryManager.get_building_def(bid)
-		var gs_var: Variant = bdef.get("grid_size", [1, 1])
-		var gsize: Vector2i = Vector2i(1, 1)
-		if gs_var is Array and (gs_var as Array).size() >= 2:
-			var arr: Array = gs_var as Array
-			gsize = Vector2i(int(arr[0]), int(arr[1]))
+		var gsize: Vector2i = _get_building_grid_size(bdef)
 		var origin: Vector2i = Vector2i(int(rec.get("cell_x", 0)), int(rec.get("cell_y", 0)))
+		var rot_steps: int = int(rec.get("rotation_steps", 0))
 		set_footprint_occupied(origin, gsize, bid)
+		_spawn_building_instance(bid, origin, rot_steps)
 
 	for key_var: Variant in GameState.pedravale_crops.keys():
 		var key: String = str(key_var)
@@ -597,6 +756,25 @@ func _refresh_cursor_state(force_emit: bool = false) -> void:
 		else:
 			next_valid = false
 			next_prompt = "Fora do canteiro"
+	elif _mode == Mode.BUILD:
+		var bid: String = get_selected_building_id()
+		var bdef: Dictionary = InventoryManager.get_building_def(bid)
+		var bname: String = str(bdef.get("name", bid))
+		var resolved_origin: Vector2i = resolve_build_origin(_cursor_cell, bid)
+		var check: Dictionary = can_place_building(bid, resolved_origin)
+		if bool(check.get("ok", false)):
+			next_valid = true
+			next_prompt = "[E / Clique] Construir %s" % bname
+		else:
+			next_valid = false
+			var reason: String = str(check.get("reason", "invalid_placement"))
+			match reason:
+				"already_built":
+					next_prompt = "%s já construída" % bname
+				"insufficient_resources":
+					next_prompt = "Recursos insuficientes para %s" % bname
+				_:
+					next_prompt = "Posicione %s na área marcada" % bname
 
 	if force_emit or next_valid != _cursor_valid or next_prompt != _cursor_prompt:
 		_cursor_valid = next_valid
@@ -608,7 +786,36 @@ func _update_cursor_visual() -> void:
 	if _cursor_root == null:
 		return
 	_cursor_root.visible = (_mode != Mode.NONE)
-	_cursor_root.position = cell_to_world(_cursor_cell, 0.06)
+	var fp_size: Vector2i = Vector2i(1, 1)
+	if _mode == Mode.BUILD:
+		var bid: String = get_selected_building_id()
+		var bdef: Dictionary = InventoryManager.get_building_def(bid)
+		fp_size = _get_building_grid_size(bdef)
+		var resolved_origin: Vector2i = resolve_build_origin(_cursor_cell, bid)
+		_cursor_root.position = get_footprint_center_world(resolved_origin, fp_size, 0.07)
+	else:
+		_cursor_root.position = cell_to_world(_cursor_cell, 0.06)
+
+	var w: float = float(fp_size.x) * CELL_SIZE
+	var h: float = float(fp_size.y) * CELL_SIZE
+	var thick: float = 0.05
+	if _cursor_fill_mi != null:
+		var fm: BoxMesh = _cursor_fill_mi.mesh as BoxMesh
+		if fm != null:
+			fm.size = Vector3(maxf(0.2, w - 0.08), 0.012, maxf(0.2, h - 0.08))
+	if _cursor_edge_n != null:
+		(_cursor_edge_n.mesh as BoxMesh).size = Vector3(w, 0.025, thick)
+		_cursor_edge_n.position = Vector3(0.0, 0.01, -h * 0.5 + thick * 0.5)
+	if _cursor_edge_s != null:
+		(_cursor_edge_s.mesh as BoxMesh).size = Vector3(w, 0.025, thick)
+		_cursor_edge_s.position = Vector3(0.0, 0.01, h * 0.5 - thick * 0.5)
+	if _cursor_edge_w != null:
+		(_cursor_edge_w.mesh as BoxMesh).size = Vector3(thick, 0.025, maxf(0.1, h - thick * 2.0))
+		_cursor_edge_w.position = Vector3(-w * 0.5 + thick * 0.5, 0.01, 0.0)
+	if _cursor_edge_e != null:
+		(_cursor_edge_e.mesh as BoxMesh).size = Vector3(thick, 0.025, maxf(0.1, h - thick * 2.0))
+		_cursor_edge_e.position = Vector3(w * 0.5 - thick * 0.5, 0.01, 0.0)
+
 	var col: Color = Color("#D8B67A") if _cursor_valid else Color("#9B443B")
 	if _cursor_fill_mat != null:
 		_cursor_fill_mat.albedo_color = Color(col.r, col.g, col.b, 0.16)
@@ -647,11 +854,11 @@ func _build_cursor_visual() -> void:
 	_cursor_frame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_cursor_frame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
-	_add_box(_cursor_root, "Fill", Vector3(0.92, 0.012, 0.92), Vector3.ZERO, _cursor_fill_mat)
-	_add_box(_cursor_root, "EdgeN", Vector3(0.98, 0.025, 0.05), Vector3(0.0, 0.01, -0.465), _cursor_frame_mat)
-	_add_box(_cursor_root, "EdgeS", Vector3(0.98, 0.025, 0.05), Vector3(0.0, 0.01, 0.465), _cursor_frame_mat)
-	_add_box(_cursor_root, "EdgeW", Vector3(0.05, 0.025, 0.88), Vector3(-0.465, 0.01, 0.0), _cursor_frame_mat)
-	_add_box(_cursor_root, "EdgeE", Vector3(0.05, 0.025, 0.88), Vector3(0.465, 0.01, 0.0), _cursor_frame_mat)
+	_cursor_fill_mi = _add_box(_cursor_root, "Fill", Vector3(0.92, 0.012, 0.92), Vector3.ZERO, _cursor_fill_mat)
+	_cursor_edge_n = _add_box(_cursor_root, "EdgeN", Vector3(0.98, 0.025, 0.05), Vector3(0.0, 0.01, -0.465), _cursor_frame_mat)
+	_cursor_edge_s = _add_box(_cursor_root, "EdgeS", Vector3(0.98, 0.025, 0.05), Vector3(0.0, 0.01, 0.465), _cursor_frame_mat)
+	_cursor_edge_w = _add_box(_cursor_root, "EdgeW", Vector3(0.05, 0.025, 0.88), Vector3(-0.465, 0.01, 0.0), _cursor_frame_mat)
+	_cursor_edge_e = _add_box(_cursor_root, "EdgeE", Vector3(0.05, 0.025, 0.88), Vector3(0.465, 0.01, 0.0), _cursor_frame_mat)
 
 
 func _rebuild_crop_visual(cell: Vector2i) -> void:

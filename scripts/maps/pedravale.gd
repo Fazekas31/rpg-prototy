@@ -1,12 +1,19 @@
 extends Node
 
-## Mapa 02 — Pedravale (Ticket #6).
-## Layout fiel a docs/references/ref_02_vila_pedravale.jpg:
-## poço central, casas enxaimel avariadas, fogueira central de descanso/save,
-## canteiros cercados a sudoeste no GridSystem 1x1m, forja arruinada a sudeste
-## com escombros coletáveis e saída/paliçada nordeste com braseiro.
+## Mapa 02 — Pedravale (Tickets #6 e #7).
+## Hub com poço central, casas enxaimel, fogueira central, agricultura/construção
+## no GridSystem 1x1m, investida noturna e chegada de Corwin (clímax do Vertical Slice).
+
+signal night_raid_started(raider_count: int)
+signal night_raid_repelled()
+signal corwin_arrived(corwin: CorwinNpc)
+signal vertical_slice_finished()
 
 const ALDEN_SCENE: PackedScene = preload("res://scenes/entities/alden.tscn")
+const ORC_SCENE: PackedScene = preload("res://scenes/entities/orc_scout.tscn")
+const RAID_ENCOUNTER_ID: String = "pedravale_night_raid"
+const CORWIN_GATE_POS: Vector3 = Vector3(0.0, 0.0, 7.2)
+const CORWIN_CAMPFIRE_POS: Vector3 = Vector3(-0.05, 0.0, -3.1)
 
 ## Estrutura de ritmo do hub validada por testes (`level-design` Pattern 2).
 const LEVEL_BEATS: Array[Dictionary] = [
@@ -14,7 +21,8 @@ const LEVEL_BEATS: Array[Dictionary] = [
 	{ "room": "central_plaza", "type": "teach", "intensity": 0.2 },
 	{ "room": "farm_plots", "type": "rest", "intensity": 0.25 },
 	{ "room": "forge_ruins", "type": "explore", "intensity": 0.35 },
-	{ "room": "north_palisade", "type": "rest", "intensity": 0.3 },
+	{ "room": "north_palisade", "type": "combat", "intensity": 0.7 },
+	{ "room": "central_plaza", "type": "rest", "intensity": 0.15 },
 ]
 
 ## Grafo de progressão do hub validado contra soft-lock (`level-design` Pattern 3).
@@ -53,12 +61,21 @@ const FORGE_SITE_MAX: Vector2i = Vector2i(7, -1)
 const DEFENSE_ZONE_MIN: Vector2i = Vector2i(2, -9)
 const DEFENSE_ZONE_MAX: Vector2i = Vector2i(5, -7)
 
+var climax_save_path_override: String = ""
+
 var _spawn_used: String = ""
+var _world_root: Node3D = null
 var _alden: AldenController = null
 var _grid_system: GridSystem = null
 var _garrick_npc: NpcInteractable = null
 var _campfire: CampfireRest = null
 var _return_portal: MapPortal = null
+var _forge_ruins: Node3D = null
+var _rurik_visual: Node3D = null
+var _corwin_npc: CorwinNpc = null
+var _raid_orcs: Array[OrcScout] = []
+var _alive_raid_orcs: int = 0
+var _raid_active: bool = false
 var _salvage_piles: Dictionary = {}
 var _using_chunky: bool = false
 var _brazier_light: OmniLight3D = null
@@ -71,12 +88,11 @@ var _brazier_light: OmniLight3D = null
 
 func _ready() -> void:
 	GameState.current_map_id = "pedravale"
-	GameState.set_atmosphere("dusk_hub")
 	_spawn_used = MapTransitionManager.consume_pending_spawn()
 	_ensure_starter_gear()
 
-	var world: Node3D = _build_pedravale_world()
-	pixel_viewport.mount_world(world)
+	_world_root = _build_pedravale_world()
+	pixel_viewport.mount_world(_world_root)
 
 	var spawn_pos: Vector3 = Vector3(0.0, 0.0, 2.6)
 	if _spawn_used == "north_gate":
@@ -87,17 +103,29 @@ func _ready() -> void:
 	_alden.position = spawn_pos
 	_alden.pixel_viewport = pixel_viewport
 	_alden.combat_feedback = combat_feedback
-	world.add_child(_alden)
+	_world_root.add_child(_alden)
 
 	_grid_system.pixel_viewport = pixel_viewport
 	_grid_system.player = _alden
 	_campfire.grid_system = _grid_system
+
+	_grid_system.building_placed.connect(_on_building_placed)
+	DialogueManager.dialogue_ended.connect(_on_dialogue_ended)
 
 	combat_feedback.camera_rig = pixel_viewport.get_camera_rig()
 	pixel_viewport.get_camera_rig().set_follow_target(_alden, true)
 	hud.bind_player(_alden)
 	hud.bind_grid_system(_grid_system)
 	dialogue_ui.bind_player(_alden)
+
+	_sync_village_progression(true)
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_grid_system) and _grid_system.building_placed.is_connected(_on_building_placed):
+		_grid_system.building_placed.disconnect(_on_building_placed)
+	if DialogueManager.dialogue_ended.is_connected(_on_dialogue_ended):
+		DialogueManager.dialogue_ended.disconnect(_on_dialogue_ended)
 
 
 func _process(_delta: float) -> void:
@@ -160,6 +188,158 @@ func get_hud() -> GameHUD:
 
 func get_dialogue_ui() -> DialogueUI:
 	return dialogue_ui
+
+
+func get_raid_orcs() -> Array[OrcScout]:
+	return _raid_orcs
+
+
+func is_night_raid_active() -> bool:
+	return _raid_active
+
+
+func get_corwin_npc() -> CorwinNpc:
+	return _corwin_npc
+
+
+func get_rurik_visual() -> Node3D:
+	return _rurik_visual
+
+
+func get_forge_ruins() -> Node3D:
+	return _forge_ruins
+
+
+# --- Progressão de Pedravale (Forja, Investida Noturna, Chegada de Corwin) ---
+
+func _sync_village_progression(on_initial_load: bool) -> void:
+	_sync_forge_visuals()
+
+	if bool(GameState.get_flag("vertical_slice_completed", false)):
+		GameState.set_atmosphere("campfire_climax")
+		_ensure_corwin(true)
+	elif GameState.has_building("forja_rurik") and GameState.is_encounter_defeated(RAID_ENCOUNTER_ID):
+		GameState.set_atmosphere("campfire_climax")
+		_ensure_corwin(on_initial_load)
+		if GameState.get_objective_status("falar_com_corwin").is_empty():
+			GameState.unlock_objective("falar_com_corwin")
+	elif GameState.has_building("forja_rurik") and GameState.has_building("palicada_madeira") and not GameState.is_encounter_defeated(RAID_ENCOUNTER_ID):
+		_start_night_raid()
+	else:
+		GameState.set_atmosphere("dusk_hub")
+
+
+func _sync_forge_visuals() -> void:
+	if not GameState.has_building("forja_rurik"):
+		return
+	if is_instance_valid(_forge_ruins):
+		_forge_ruins.visible = false
+	GameState.set_flag("forge_rebuilt", true)
+	if is_instance_valid(_grid_system) and is_instance_valid(_rurik_visual):
+		var forge_node: ForgeRurik = _grid_system.get_building_node("forja_rurik") as ForgeRurik
+		if forge_node != null:
+			_rurik_visual.global_position = forge_node.get_rurik_anchor_world_pos()
+			_rurik_visual.rotation_degrees = Vector3(0.0, -90.0, 0.0)
+
+
+func _on_building_placed(_building_id: String, _origin_cell: Vector2i, _node: Node3D) -> void:
+	_sync_forge_visuals()
+	if (
+		GameState.has_building("forja_rurik")
+		and GameState.has_building("palicada_madeira")
+		and not GameState.is_encounter_defeated(RAID_ENCOUNTER_ID)
+		and not _raid_active
+	):
+		_start_night_raid()
+
+
+func _start_night_raid() -> void:
+	if _raid_active or _world_root == null:
+		return
+	_raid_active = true
+	if is_instance_valid(_grid_system):
+		_grid_system.set_mode(GridSystem.Mode.NONE)
+
+	GameState.set_atmosphere("night_raid")
+	GameState.unlock_objective("defender_pedravale")
+
+	_raid_orcs.clear()
+	_alive_raid_orcs = 0
+	var raid_spawns: Array[Dictionary] = [
+		{
+			"name": "RaidOrc_1",
+			"pos": Vector3(3.4, 0.0, -6.4),
+			"patrol": [Vector3(3.4, 0.0, -6.4), Vector3(1.6, 0.0, -2.8)],
+		},
+		{
+			"name": "RaidOrc_2",
+			"pos": Vector3(5.2, 0.0, -6.6),
+			"patrol": [Vector3(5.2, 0.0, -6.6), Vector3(2.8, 0.0, -3.2)],
+		},
+	]
+	for cfg: Dictionary in raid_spawns:
+		var orc: OrcScout = ORC_SCENE.instantiate() as OrcScout
+		orc.name = str(cfg["name"])
+		orc.position = cfg["pos"] as Vector3
+		orc.detect_range = 14.0
+		orc.lose_range = 18.0
+		var raw_pts: Array = cfg["patrol"] as Array
+		var typed_pts: Array[Vector3] = []
+		for pt_var: Variant in raw_pts:
+			typed_pts.append(pt_var as Vector3)
+		orc.patrol_points = typed_pts
+		orc.defeated.connect(_on_raid_orc_defeated)
+		_world_root.add_child(orc)
+		_raid_orcs.append(orc)
+		_alive_raid_orcs += 1
+
+	night_raid_started.emit(_raid_orcs.size())
+
+
+func _on_raid_orc_defeated(_orc: Node) -> void:
+	_alive_raid_orcs = maxi(0, _alive_raid_orcs - 1)
+	if _alive_raid_orcs > 0:
+		return
+	_raid_active = false
+	GameState.mark_encounter_defeated(RAID_ENCOUNTER_ID)
+	GameState.complete_objective("defender_pedravale")
+	night_raid_repelled.emit()
+
+	if GameState.has_building("forja_rurik"):
+		GameState.set_atmosphere("campfire_climax")
+		_ensure_corwin(false)
+		GameState.unlock_objective("falar_com_corwin")
+
+
+func _ensure_corwin(snap_immediately: bool) -> void:
+	if _world_root == null:
+		return
+	if not is_instance_valid(_corwin_npc):
+		_corwin_npc = CorwinNpc.new()
+		_corwin_npc.name = "CorwinNPC"
+		_corwin_npc.arrived_at_campfire.connect(_on_corwin_arrived)
+		_world_root.add_child(_corwin_npc)
+
+	if snap_immediately:
+		_corwin_npc.start_entrance_walk(CORWIN_CAMPFIRE_POS, CORWIN_CAMPFIRE_POS, 2.6)
+		_corwin_npc.snap_to_target()
+	elif not _corwin_npc.is_walking() and not _corwin_npc.has_arrived():
+		_corwin_npc.start_entrance_walk(CORWIN_GATE_POS, CORWIN_CAMPFIRE_POS, 2.6)
+
+
+func _on_corwin_arrived() -> void:
+	if is_instance_valid(_corwin_npc):
+		corwin_arrived.emit(_corwin_npc)
+
+
+func _on_dialogue_ended(ended_id: String) -> void:
+	if ended_id != "corwin_chegada":
+		return
+	if GameState.get_objective_status("falar_com_corwin") == "active":
+		GameState.complete_objective("falar_com_corwin")
+	var target_save: String = climax_save_path_override if not climax_save_path_override.is_empty() else GameState.DEFAULT_SAVE_PATH
+	GameState.save_game(target_save)
+	vertical_slice_finished.emit()
 
 
 func _ensure_starter_gear() -> void:
@@ -286,10 +466,10 @@ func _build_pedravale_world() -> Node3D:
 
 	_build_visual_survivors(root_node, iron_mat, wood_mat)
 
-	# 5. GridSystem 1x1m unificado (Agricultura ativa agora; Construção reservada para Ticket #7).
+	# 5. GridSystem 1x1m unificado (Agricultura e Construção ativas).
 	_grid_system = GridSystem.new()
 	_grid_system.name = "GridSystem"
-	_grid_system.build_mode_enabled = false
+	_grid_system.build_mode_enabled = true
 	_grid_system.register_zone_rect("farm_zone", FARM_ZONE_MIN, FARM_ZONE_MAX)
 	_grid_system.register_zone_rect("forge_site", FORGE_SITE_MIN, FORGE_SITE_MAX)
 	_grid_system.register_zone_rect("defense_perimeter", DEFENSE_ZONE_MIN, DEFENSE_ZONE_MAX)
@@ -470,6 +650,7 @@ func _build_ruined_forge_site(
 	site.name = "ForgeRuins"
 	site.position = Vector3(6.0, 0.0, -2.0)
 	parent.add_child(site)
+	_forge_ruins = site
 	_add_box(site, "ForgeSlab", Vector3(3.15, 0.06, 3.15), Vector3(0.0, 0.025, 0.0), dark_stone_mat)
 	_add_box(site, "BrokenWallN", Vector3(2.8, 0.65, 0.32), Vector3(0.0, 0.34, -1.42), stone_mat)
 	_add_box(site, "BrokenWallE", Vector3(0.32, 0.85, 2.2), Vector3(1.42, 0.44, -0.2), stone_mat)
@@ -548,6 +729,7 @@ func _build_visual_survivors(parent: Node3D, iron_mat: Material, wood_mat: Mater
 	rurik.name = "RurikVisual"
 	rurik.position = Vector3(2.4, 0.0, -2.4)
 	parent.add_child(rurik)
+	_rurik_visual = rurik
 	var beard_mat: StandardMaterial3D = PixelMaterialFactory.create_matte_material(Color("#6F4D34"), 0.04, 0.92, 331)
 	var armor_mat: StandardMaterial3D = PixelMaterialFactory.create_matte_material(Color("#4E5558"), 0.05, 0.62, 332)
 	armor_mat.metallic = 0.65
