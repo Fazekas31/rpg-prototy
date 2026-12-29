@@ -12,6 +12,11 @@ const OBJECTIVE_LABELS: Dictionary = {
 }
 
 var _player: Node = null
+var _grid_system: Node = null
+var _grid_mode: String = "none"
+var _grid_slot: int = 1
+var _grid_prompt: String = ""
+var _player_prompt: String = ""
 
 @onready var hp_bar: ProgressBar = %HPBar
 @onready var hp_label: Label = %HPLabel
@@ -24,6 +29,9 @@ var _player: Node = null
 @onready var objective_label: Label = %ObjectiveLabel
 @onready var prompt_panel: PanelContainer = %PromptPanel
 @onready var prompt_label: Label = %PromptLabel
+@onready var resources_panel: PanelContainer = %ResourcesPanel
+@onready var resources_label: Label = %ResourcesLabel
+@onready var mode_label: Label = %ModeLabel
 
 
 func _ready() -> void:
@@ -33,8 +41,13 @@ func _ready() -> void:
 
 	GameState.stats_changed.connect(_on_stats_changed)
 	GameState.objective_updated.connect(_on_objective_updated)
+	GameState.village_state_changed.connect(_on_village_state_changed)
+	InventoryManager.inventory_changed.connect(_on_inventory_changed)
+
 	_on_stats_changed(GameState.get_stats_snapshot())
 	_refresh_objective()
+	_refresh_resources()
+	_refresh_mode_label()
 	_on_lantern_toggled(GameState.lantern_lit)
 	_on_interactable_changed("", null)
 
@@ -44,7 +57,12 @@ func _exit_tree() -> void:
 		GameState.stats_changed.disconnect(_on_stats_changed)
 	if GameState.objective_updated.is_connected(_on_objective_updated):
 		GameState.objective_updated.disconnect(_on_objective_updated)
+	if GameState.village_state_changed.is_connected(_on_village_state_changed):
+		GameState.village_state_changed.disconnect(_on_village_state_changed)
+	if InventoryManager.inventory_changed.is_connected(_on_inventory_changed):
+		InventoryManager.inventory_changed.disconnect(_on_inventory_changed)
 	_unbind_player()
+	_unbind_grid_system()
 
 
 func bind_player(player: Node) -> void:
@@ -63,6 +81,30 @@ func bind_player(player: Node) -> void:
 		_on_interactable_changed(cur_prompt, _player.call("get_current_interactable"))
 
 
+func bind_grid_system(grid: Node) -> void:
+	_unbind_grid_system()
+	_grid_system = grid
+	if _grid_system == null:
+		_grid_mode = "none"
+		_grid_slot = 1
+		_grid_prompt = ""
+		_refresh_mode_label()
+		_refresh_prompt()
+		return
+	if _grid_system.has_signal("mode_changed"):
+		_grid_system.connect("mode_changed", _on_grid_mode_changed)
+	if _grid_system.has_signal("cursor_changed"):
+		_grid_system.connect("cursor_changed", _on_grid_cursor_changed)
+	if _grid_system.has_method("get_mode_name"):
+		_grid_mode = str(_grid_system.call("get_mode_name"))
+	if _grid_system.has_method("get_selected_slot"):
+		_grid_slot = int(_grid_system.call("get_selected_slot"))
+	if _grid_system.has_method("get_cursor_prompt"):
+		_grid_prompt = str(_grid_system.call("get_cursor_prompt"))
+	_refresh_mode_label()
+	_refresh_prompt()
+
+
 func _unbind_player() -> void:
 	if not is_instance_valid(_player):
 		_player = null
@@ -72,6 +114,17 @@ func _unbind_player() -> void:
 	if _player.is_connected("interactable_changed", _on_interactable_changed):
 		_player.disconnect("interactable_changed", _on_interactable_changed)
 	_player = null
+
+
+func _unbind_grid_system() -> void:
+	if not is_instance_valid(_grid_system):
+		_grid_system = null
+		return
+	if _grid_system.is_connected("mode_changed", _on_grid_mode_changed):
+		_grid_system.disconnect("mode_changed", _on_grid_mode_changed)
+	if _grid_system.is_connected("cursor_changed", _on_grid_cursor_changed):
+		_grid_system.disconnect("cursor_changed", _on_grid_cursor_changed)
+	_grid_system = null
 
 
 func _on_stats_changed(stats: Dictionary) -> void:
@@ -96,6 +149,28 @@ func _on_objective_updated(_objective_id: String, _status: String) -> void:
 	_refresh_objective()
 
 
+func _on_inventory_changed(_item_id: String, _new_amount: int) -> void:
+	_refresh_resources()
+	if _grid_mode == "farm":
+		_refresh_mode_label()
+
+
+func _on_village_state_changed() -> void:
+	_refresh_resources()
+
+
+func _on_grid_mode_changed(mode_name: String, selected_slot: int) -> void:
+	_grid_mode = mode_name
+	_grid_slot = selected_slot
+	_refresh_mode_label()
+	_refresh_prompt()
+
+
+func _on_grid_cursor_changed(_cell: Vector2i, _valid: bool, prompt_text: String) -> void:
+	_grid_prompt = prompt_text
+	_refresh_prompt()
+
+
 func _refresh_objective() -> void:
 	var active_text: String = ""
 	for obj_id_var: Variant in GameState.objectives.keys():
@@ -112,18 +187,64 @@ func _refresh_objective() -> void:
 		objective_panel.visible = true
 
 
+func _refresh_resources() -> void:
+	var wood: int = InventoryManager.get_resource_count("wood")
+	var stone: int = InventoryManager.get_resource_count("stone")
+	var iron: int = InventoryManager.get_resource_count("iron")
+	var wheat_seeds: int = InventoryManager.get_item_count("item_trigo_semente")
+	var herb_seeds: int = InventoryManager.get_item_count("item_erva_prata")
+	resources_label.text = "Mad: %d  Ped: %d  Fer: %d  |  Trigo: %d  Prata: %d" % [
+		wood, stone, iron, wheat_seeds, herb_seeds
+	]
+
+
+func _refresh_mode_label() -> void:
+	if not is_instance_valid(_grid_system):
+		mode_label.text = "Modo: Exploração"
+		return
+	var build_enabled: bool = false
+	if _grid_system.has_method("is_build_mode_enabled"):
+		build_enabled = bool(_grid_system.call("is_build_mode_enabled"))
+	match _grid_mode:
+		"farm":
+			var wheat_seeds: int = InventoryManager.get_item_count("item_trigo_semente")
+			var herb_seeds: int = InventoryManager.get_item_count("item_erva_prata")
+			var m1: String = ">" if _grid_slot == 1 else ""
+			var m2: String = ">" if _grid_slot == 2 else ""
+			mode_label.text = "Agricultura [F]: %s[1] Trigo (%d)  %s[2] Prata (%d)" % [
+				m1, wheat_seeds, m2, herb_seeds
+			]
+		"build":
+			var b1: String = ">" if _grid_slot == 1 else ""
+			var b2: String = ">" if _grid_slot == 2 else ""
+			mode_label.text = "Construção [B]: %s[1] Forja  %s[2] Paliçada" % [b1, b2]
+		_:
+			if build_enabled:
+				mode_label.text = "Modo: Exploração  [F] Agricultura  [B] Construção"
+			else:
+				mode_label.text = "Modo: Exploração  [F] Agricultura"
+
+
 func _on_lantern_toggled(is_lit: bool) -> void:
 	lantern_label.text = "Lampião: Aceso [L]" if is_lit else "Lampião: Apagado [L]"
 	lantern_label.modulate = Color("#E8C48A") if is_lit else Color("#8A8F94")
 
 
 func _on_interactable_changed(prompt: String, _target: Node) -> void:
-	if prompt.is_empty():
+	_player_prompt = prompt
+	_refresh_prompt()
+
+
+func _refresh_prompt() -> void:
+	if _grid_mode != "none" and not _grid_prompt.is_empty():
+		prompt_label.text = _grid_prompt
+		prompt_panel.visible = true
+	elif not _player_prompt.is_empty():
+		prompt_label.text = "[E] %s" % _player_prompt
+		prompt_panel.visible = true
+	else:
 		prompt_label.text = ""
 		prompt_panel.visible = false
-	else:
-		prompt_label.text = "[E] %s" % prompt
-		prompt_panel.visible = true
 
 
 func _apply_bar_styles() -> void:

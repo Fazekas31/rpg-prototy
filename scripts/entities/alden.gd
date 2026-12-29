@@ -38,6 +38,7 @@ enum AttackState {
 var pixel_viewport: PixelViewport = null
 var combat_feedback: CombatFeedback = null
 var input_enabled: bool = true
+var allow_combat_actions: bool = true
 
 var _facing_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
 var _test_move_input: Vector2 = Vector2.ZERO
@@ -106,13 +107,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not input_enabled or _is_dead:
 		return
 	if event.is_action_pressed("attack"):
-		try_attack()
+		if allow_combat_actions:
+			try_attack()
 	elif event.is_action_pressed("dodge"):
 		try_dodge()
 	elif event.is_action_pressed("toggle_lantern"):
 		toggle_lantern()
 	elif event.is_action_pressed("interact"):
-		try_interact()
+		if allow_combat_actions:
+			try_interact()
 
 
 func _physics_process(delta: float) -> void:

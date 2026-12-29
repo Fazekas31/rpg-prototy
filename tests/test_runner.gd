@@ -54,6 +54,8 @@ func _run_all() -> void:
 		"test_dialogue_ui_focus_navigation_and_layout",
 		"test_estrada_bosque_pacing_and_reachability",
 		"test_estrada_bosque_vertical_flow_and_portal",
+		"test_pedravale_pacing_garrick_and_salvage_economy",
+		"test_grid_system_farming_stages_campfire_and_persistence",
 	]
 
 	for test_name: String in tests:
@@ -927,8 +929,13 @@ func test_hud_event_driven_and_layout_multi_size() -> bool:
 		_gs.call("modify_stamina", -30)
 		_gs.call("modify_morale", 10)
 		_gs.call("unlock_objective", "escoltar_ate_pedravale")
+		_inv.call("add_item", "tabua_carroca", 6)
+		_inv.call("add_item", "pedra_bruta", 4)
+		_inv.call("add_item", "sucata_ferro", 2)
+		_inv.call("add_item", "item_trigo_semente", 3)
+		_inv.call("add_item", "item_erva_prata", 2)
 		hud.call("_on_lantern_toggled", false)
-		hud.call("_on_interactable_changed", "Falar com Garrick", null)
+		hud.call("_on_interactable_changed", "Descansar na Fogueira (Avançar Cultivos e Salvar)", null)
 		await process_frame
 		await process_frame
 
@@ -938,13 +945,15 @@ func test_hud_event_driven_and_layout_multi_size() -> bool:
 		var obj_lbl: Label = hud.get_node("%ObjectiveLabel") as Label
 		var lantern_lbl: Label = hud.get_node("%LanternLabel") as Label
 		var prompt_lbl: Label = hud.get_node("%PromptLabel") as Label
+		var res_lbl: Label = hud.get_node("%ResourcesLabel") as Label
 
 		_assert_eq(hp_lbl.text, "HP 75/100", "HUD HP updated at %s" % str(vp_size))
 		_assert_eq(stam_lbl.text, "Vigor 70/100", "HUD Stamina updated at %s" % str(vp_size))
 		_assert_eq(mor_lbl.text, "Vontade 60/100", "HUD Morale updated at %s" % str(vp_size))
 		_assert_true(obj_lbl.text.contains("Pedravale"), "HUD Objective updated at %s" % str(vp_size))
 		_assert_true(lantern_lbl.text.contains("Apagado"), "HUD Lantern updated at %s" % str(vp_size))
-		_assert_eq(prompt_lbl.text, "[E] Falar com Garrick", "HUD Prompt updated at %s" % str(vp_size))
+		_assert_eq(prompt_lbl.text, "[E] Descansar na Fogueira (Avançar Cultivos e Salvar)", "HUD Prompt updated at %s" % str(vp_size))
+		_assert_eq(res_lbl.text, "Mad: 6  Ped: 4  Fer: 2  |  Trigo: 3  Prata: 2", "HUD Resources updated at %s" % str(vp_size))
 
 		var screen_rect: Rect2 = Rect2(Vector2.ZERO, Vector2(vp_size))
 		for node: Node in hud.find_children("*", "Control", true, false):
@@ -1243,3 +1252,258 @@ func test_estrada_bosque_vertical_flow_and_portal() -> bool:
 	_gs.call("reset")
 	Engine.time_scale = 1.0
 	return true
+
+
+# --- Fase 3 / Ticket #6 tests (Pedravale, Garrick, Salvage, GridSystem Farming, CampfireRest) ---
+
+func test_pedravale_pacing_garrick_and_salvage_economy() -> bool:
+	var map_script: GDScript = load("res://scripts/maps/pedravale.gd") as GDScript
+	_assert_true(map_script != null, "pedravale.gd loads")
+	if map_script == null:
+		return true
+
+	var beats: Array = map_script.get_script_constant_map()["LEVEL_BEATS"] as Array
+	var rooms: Dictionary = map_script.get_script_constant_map()["ROOM_GRAPH"] as Dictionary
+	_assert_true(beats.size() >= 4, "Pedravale LEVEL_BEATS defined")
+	_assert_eq(str((beats[0] as Dictionary).get("type", "")), "rest", "Pedravale opens with rest beat")
+
+	# BFS validando alcance sem soft-lock até north_palisade.
+	var pending: Array[Dictionary] = [{ "room": "south_gate", "keys": {} }]
+	var visited: Dictionary = {}
+	var reached_north: bool = false
+	while not pending.is_empty():
+		var st: Dictionary = pending.pop_back() as Dictionary
+		var room: String = str(st["room"])
+		var have: Dictionary = (st["keys"] as Dictionary).duplicate()
+		var info: Dictionary = rooms.get(room, {}) as Dictionary
+		if info.has("grants"):
+			have[str(info["grants"])] = true
+		var key_names: Array[String] = []
+		for k_var: Variant in have.keys():
+			key_names.append(str(k_var))
+		key_names.sort()
+		var state_id: String = room + "|" + ",".join(key_names)
+		if visited.has(state_id):
+			continue
+		visited[state_id] = true
+		if room == "north_palisade":
+			reached_north = true
+			break
+		var exits_var: Variant = info.get("exits", [])
+		if exits_var is Array:
+			for ex_var: Variant in exits_var as Array:
+				var ex: Dictionary = ex_var as Dictionary
+				var open: bool = not ex.has("needs") or have.has(str(ex["needs"]))
+				if open:
+					pending.append({ "room": str(ex["to"]), "keys": have })
+	_assert_true(reached_north, "Pedravale ROOM_GRAPH has no soft-lock to north_palisade")
+
+	var ped_packed: PackedScene = load("res://scenes/maps/pedravale.tscn") as PackedScene
+	_assert_true(ped_packed != null, "pedravale.tscn loads")
+	if ped_packed == null:
+		return true
+
+	# Verifica os 3 tons de Alden em cena real (noble=0, pragmatic=1, grim=2).
+	var tone_cases: Array[Dictionary] = [
+		{ "choice": 0, "tone": "noble", "wood": 10, "morale": 60, "rurik_grim": false },
+		{ "choice": 1, "tone": "pragmatic", "wood": 12, "morale": 50, "rurik_grim": false },
+		{ "choice": 2, "tone": "grim", "wood": 10, "morale": 45, "rurik_grim": true },
+	]
+	for cfg: Dictionary in tone_cases:
+		_gs.call("reset")
+		_walk_dialogue_path("carroca_intro", [int(cfg["choice"])])
+		var ped: Node = ped_packed.instantiate()
+		root.add_child(ped)
+		await process_frame
+		await physics_frame
+
+		var alden: CharacterBody3D = ped.call("get_player") as CharacterBody3D
+		var garrick: Area3D = ped.call("get_garrick_npc") as Area3D
+		var pile_w: Area3D = ped.call("get_salvage_pile", "rubble_forge_west") as Area3D
+		var pile_e: Area3D = ped.call("get_salvage_pile", "rubble_forge_east") as Area3D
+		var return_portal: Area3D = ped.call("get_return_portal") as Area3D
+		_assert_true(
+			alden != null and garrick != null and pile_w != null and pile_e != null and return_portal != null,
+			"Pedravale core entities present (%s)" % str(cfg["tone"])
+		)
+		_assert_true(bool(return_portal.call("is_unlocked")), "return portal unlocked")
+
+		# Fala com Garrick via NpcInteractable.
+		garrick.call("interact", alden)
+		_assert_true(bool(_dlg.call("is_active")), "Garrick starts garrick_pedravale (%s)" % str(cfg["tone"]))
+		var guard: int = 0
+		while bool(_dlg.call("is_active")) and guard < 20:
+			guard += 1
+			var choices_var: Variant = _dlg.call("get_available_choices")
+			var choices: Array = choices_var as Array if choices_var is Array else []
+			if not choices.is_empty():
+				_assert_true(bool(_dlg.call("select_choice", 0)), "select Garrick choice")
+			else:
+				_assert_true(bool(_dlg.call("advance")), "advance Garrick line")
+
+		_assert_eq(int(_gs.get("morale")), int(cfg["morale"]), "morale reaction matches tone %s" % str(cfg["tone"]))
+		_assert_eq(
+			bool(_gs.call("get_flag", "rurik_respect_grim", false)),
+			bool(cfg["rurik_grim"]),
+			"rurik_respect_grim matches tone %s" % str(cfg["tone"])
+		)
+		_assert_eq(str(_gs.call("get_objective_status", "reerguer_pedravale")), "active", "reerguer_pedravale unlocked")
+
+		# Coleta escombros da forja e garante não duplicar.
+		pile_w.call("interact", alden)
+		pile_w.call("interact", alden)
+		pile_e.call("interact", alden)
+		_assert_true(not pile_w.visible and not pile_w.monitorable, "west salvage hidden after pickup")
+		_assert_true(not pile_e.visible and not pile_e.monitorable, "east salvage hidden after pickup")
+
+		var wood: int = int(_inv.call("get_resource_count", "wood"))
+		var stone: int = int(_inv.call("get_resource_count", "stone"))
+		var iron: int = int(_inv.call("get_resource_count", "iron"))
+		_assert_eq(wood, int(cfg["wood"]), "total wood for %s" % str(cfg["tone"]))
+		_assert_eq(stone, 10, "total stone for %s" % str(cfg["tone"]))
+		_assert_eq(iron, 4, "total iron for %s" % str(cfg["tone"]))
+		_assert_true(wood >= 10 and stone >= 10 and iron >= 4, "zero soft-lock resources met (%s)" % str(cfg["tone"]))
+
+		ped.queue_free()
+		await process_frame
+
+		# Recarrega cena garantindo que escombros coletados permanecem ocultos/desativados.
+		var ped_reload: Node = ped_packed.instantiate()
+		root.add_child(ped_reload)
+		await process_frame
+		var rw: Area3D = ped_reload.call("get_salvage_pile", "rubble_forge_west") as Area3D
+		var re: Area3D = ped_reload.call("get_salvage_pile", "rubble_forge_east") as Area3D
+		_assert_true(not rw.visible and not re.visible, "salvage stays hidden across scene reload (%s)" % str(cfg["tone"]))
+		ped_reload.queue_free()
+		await process_frame
+
+	_gs.call("reset")
+	return true
+
+
+func test_grid_system_farming_stages_campfire_and_persistence() -> bool:
+	_remove_save_bundle(TEST_SAVE_PATH)
+	_gs.call("reset")
+	_inv.call("add_item", "item_trigo_semente", 3)
+	_inv.call("add_item", "item_erva_prata", 2)
+
+	var ped_packed: PackedScene = load("res://scenes/maps/pedravale.tscn") as PackedScene
+	_assert_true(ped_packed != null, "pedravale.tscn loads for farming test")
+	if ped_packed == null:
+		return true
+
+	var ped: Node = ped_packed.instantiate()
+	root.add_child(ped)
+	await process_frame
+	await physics_frame
+
+	var alden: CharacterBody3D = ped.call("get_player") as CharacterBody3D
+	var grid: Node3D = ped.call("get_grid_system") as Node3D
+	var campfire: Area3D = ped.call("get_campfire") as Area3D
+	var hud: Control = ped.call("get_hud") as Control
+	_assert_true(alden != null and grid != null and campfire != null and hud != null, "farming scene refs present")
+	campfire.set("save_path_override", TEST_SAVE_PATH)
+
+	# Teste de coordenadas 1x1m e zonas compartilhadas (Ticket #6 + #7).
+	var sample_cell: Vector2i = Vector2i(-4, 4)
+	var world_pt: Vector3 = grid.call("cell_to_world", sample_cell, 0.0) as Vector3
+	_assert_eq(grid.call("world_to_cell", world_pt), sample_cell, "world<->cell round-trip")
+	_assert_eq(str(grid.call("get_cell_zone", sample_cell)), "farm_zone", "southwest cell in farm_zone")
+	_assert_eq(str(grid.call("get_cell_zone", Vector2i(6, -2))), "forge_site", "southeast cell in forge_site")
+	_assert_eq(str(grid.call("get_cell_zone", Vector2i(3, -8))), "defense_perimeter", "northeast cell in defense_perimeter")
+	_assert_true(bool(grid.call("can_place_footprint", Vector2i(5, -3), Vector2i(3, 3), "forge_site")), "3x3 forge_site footprint free")
+	_assert_true(bool(grid.call("can_place_footprint", Vector2i(2, -9), Vector2i(2, 1), "defense_perimeter")), "2x1 defense footprint free")
+	_assert_true(not bool(grid.call("can_place_footprint", Vector2i(-4, 4), Vector2i(3, 3), "forge_site")), "rejects forge inside farm_zone")
+	_assert_eq(str(grid.call("interact_farm_cell", Vector2i(0, 0))), "invalid", "cannot farm outside farm_zone")
+
+	# Alternância do modo Agricultura trava combate em Alden e atualiza HUD.
+	var mode_lbl: Label = hud.get_node("%ModeLabel") as Label
+	grid.call("toggle_farm_mode")
+	_assert_eq(str(grid.call("get_mode_name")), "farm", "farm mode active")
+	_assert_eq(bool(alden.get("allow_combat_actions")), false, "combat actions muted while farming")
+	_assert_true(mode_lbl.text.contains("Agricultura"), "HUD mode label shows Agricultura")
+	grid.call("toggle_farm_mode")
+	_assert_eq(str(grid.call("get_mode_name")), "none", "farm mode closed")
+	_assert_eq(bool(alden.get("allow_combat_actions")), true, "combat actions restored outside farm mode")
+
+	# Reentra em modo Agricultura e cultiva Trigo-de-Inverno (slot 1) e Raiz de Prata (slot 2).
+	grid.call("toggle_farm_mode")
+	var wheat_cell: Vector2i = Vector2i(-4, 4)
+	var herb_cell: Vector2i = Vector2i(-3, 4)
+	var dry_cell: Vector2i = Vector2i(-4, 5)
+
+	grid.call("select_slot", 1)
+	grid.call("set_cursor_cell", wheat_cell)
+	_assert_eq(str(grid.call("interact_farm_cell", wheat_cell)), "tilled", "wheat cell tilled")
+	_assert_eq(str(grid.call("interact_farm_cell", wheat_cell)), "planted", "wheat planted")
+	_assert_eq(int(_inv.call("get_item_count", "item_trigo_semente")), 2, "wheat seed consumed")
+	_assert_eq(str(grid.call("interact_farm_cell", wheat_cell)), "watered", "wheat watered")
+
+	# Célula plantada SEM rega não pode avançar.
+	_assert_eq(str(grid.call("interact_farm_cell", dry_cell)), "tilled", "dry cell tilled")
+	_assert_eq(str(grid.call("interact_farm_cell", dry_cell)), "planted", "dry wheat planted")
+
+	grid.call("select_slot", 2)
+	grid.call("set_cursor_cell", herb_cell)
+	_assert_eq(str(grid.call("interact_farm_cell", herb_cell)), "tilled", "herb cell tilled")
+	_assert_eq(str(grid.call("interact_farm_cell", herb_cell)), "planted", "silver herb planted")
+	_assert_eq(int(_inv.call("get_item_count", "item_erva_prata")), 1, "herb seed consumed")
+	_assert_eq(str(grid.call("interact_farm_cell", herb_cell)), "watered", "silver herb watered")
+
+	# Progressão por tempo (~20s por estágio) só avança células regadas.
+	var grown_by_time: int = int(grid.call("step_crop_growth", 20.0))
+	_assert_eq(grown_by_time, 2, "20s grows both watered crops (not dry cell)")
+	_assert_eq(int(grid.call("get_crop_visual_stage", wheat_cell)), 1, "wheat reached sprout (1)")
+	_assert_eq(int(grid.call("get_crop_visual_stage", herb_cell)), 1, "herb reached sprout (1)")
+	_assert_eq(int(grid.call("get_crop_visual_stage", dry_cell)), 0, "unwatered crop stays at seed (0)")
+
+	# Descansar na Fogueira avança 1 estágio, cura HP, restaura Vigor e salva em disco.
+	_gs.call("modify_hp", -40)
+	_gs.call("modify_stamina", -50)
+	campfire.call("interact", alden)
+	_assert_eq(int(grid.call("get_crop_visual_stage", wheat_cell)), 2, "campfire advances wheat to growing (2)")
+	_assert_eq(int(grid.call("get_crop_visual_stage", herb_cell)), 2, "campfire advances herb to growing (2)")
+	_assert_eq(int(grid.call("get_crop_visual_stage", dry_cell)), 0, "campfire skips unwatered cell")
+	_assert_eq(int(_gs.get("hp")), 85, "campfire healed 25 HP (60->85)")
+	_assert_eq(int(_gs.get("stamina")), 100, "campfire restored stamina to max")
+	_assert_true(FileAccess.file_exists(TEST_SAVE_PATH), "campfire saved game atomically")
+
+	# Simula reinício completo: reset -> load_game -> reinstancia pedravale.tscn.
+	ped.queue_free()
+	await process_frame
+	_gs.call("reset")
+	_assert_eq(int(_gs.call("load_game", TEST_SAVE_PATH)), OK, "reloaded campfire save")
+
+	var ped2: Node = ped_packed.instantiate()
+	root.add_child(ped2)
+	await process_frame
+	await physics_frame
+
+	var alden2: CharacterBody3D = ped2.call("get_player") as CharacterBody3D
+	var grid2: Node3D = ped2.call("get_grid_system") as Node3D
+	var campfire2: Area3D = ped2.call("get_campfire") as Area3D
+	campfire2.set("save_path_override", TEST_SAVE_PATH)
+
+	_assert_eq(int(grid2.call("get_crop_visual_stage", wheat_cell)), 2, "wheat stage 2 restored from save")
+	_assert_eq(int(grid2.call("get_crop_visual_stage", herb_cell)), 2, "herb stage 2 restored from save")
+	var restored_w: Dictionary = grid2.call("get_crop_cell_state", wheat_cell) as Dictionary
+	_assert_eq(bool(restored_w.get("watered", false)), true, "wheat watered flag restored")
+
+	# Mais um descanso leva ambos ao estágio 3 (Colheita) e permite colher.
+	campfire2.call("interact", alden2)
+	_assert_eq(int(grid2.call("get_crop_visual_stage", wheat_cell)), 3, "wheat harvestable (3)")
+	_assert_eq(int(grid2.call("get_crop_visual_stage", herb_cell)), 3, "herb harvestable (3)")
+	_assert_eq(str(grid2.call("interact_farm_cell", wheat_cell)), "harvested", "wheat harvested")
+	_assert_eq(str(grid2.call("interact_farm_cell", herb_cell)), "harvested", "herb harvested")
+	_assert_eq(int(_inv.call("get_item_count", "trigo_colhido")), 2, "received 2x trigo_colhido")
+	_assert_eq(int(_inv.call("get_item_count", "erva_prata_colhida")), 2, "received 2x erva_prata_colhida")
+	_assert_eq(int(grid2.call("get_crop_visual_stage", wheat_cell)), -1, "wheat cell reset to tilled empty")
+	var post_harvest_gs: Dictionary = _gs.call("get_crop_state", wheat_cell) as Dictionary
+	_assert_eq(str(post_harvest_gs.get("crop_id", "bad")), "", "GameState crop reset after harvest")
+
+	ped2.queue_free()
+	await process_frame
+	_remove_save_bundle(TEST_SAVE_PATH)
+	_gs.call("reset")
+	return true
+

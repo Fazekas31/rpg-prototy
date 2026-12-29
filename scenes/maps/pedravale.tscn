@@ -1,6 +1,6 @@
 [gd_scene load_steps=6 format=3]
 
-[ext_resource type="Script" path="res://scripts/maps/pedravale_stub.gd" id="1_ped"]
+[ext_resource type="Script" path="res://scripts/maps/pedravale.gd" id="1_ped"]
 [ext_resource type="PackedScene" path="res://scenes/core/pixel_viewport.tscn" id="2_pv"]
 [ext_resource type="Script" path="res://scripts/core/combat_feedback.gd" id="3_fb"]
 [ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="4_hud"]
