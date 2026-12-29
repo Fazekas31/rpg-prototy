@@ -1,0 +1,32 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/entities/orc_scout.gd" id="1_orc"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_orc"]
+radius = 0.4
+height = 1.88
+
+[node name="OrcScout" type="CharacterBody3D"]
+collision_layer = 4
+collision_mask = 7
+script = ExtResource("1_orc")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.94, 0)
+shape = SubResource("CapsuleShape3D_orc")
+
+[node name="VisualRig" type="Node3D" parent="."]
+
+[node name="BodyPivot" type="Node3D" parent="VisualRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, 0)
+
+[node name="LegLeft" type="Node3D" parent="VisualRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.14, 0.72, 0)
+
+[node name="LegRight" type="Node3D" parent="VisualRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.14, 0.72, 0)
+
+[node name="AxePivot" type="Node3D" parent="VisualRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.36, 1.02, -0.14)
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="."]

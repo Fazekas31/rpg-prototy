@@ -50,6 +50,10 @@ func _run_all() -> void:
 		"test_alden_interaction_sensor",
 		"test_combat_feedback_hitstop_and_trauma",
 		"test_hud_event_driven_and_layout_multi_size",
+		"test_orc_scout_ai_hysteresis_combat_and_death",
+		"test_dialogue_ui_focus_navigation_and_layout",
+		"test_estrada_bosque_pacing_and_reachability",
+		"test_estrada_bosque_vertical_flow_and_portal",
 	]
 
 	for test_name: String in tests:
@@ -455,8 +459,9 @@ func test_map_transition_preserves_state() -> bool:
 		ERR_INVALID_PARAMETER,
 		"unknown map rejected"
 	)
+	_mtm.call("register_map", "missing_test_map", "res://scenes/maps/nonexistent_map.tscn")
 	_assert_eq(
-		int(_mtm.call("transition_to", "pedravale", "bridge_south", false, false)),
+		int(_mtm.call("transition_to", "missing_test_map", "bridge_south", false, false)),
 		ERR_FILE_NOT_FOUND,
 		"missing scene rejected when not dry_run"
 	)
@@ -959,4 +964,282 @@ func test_hud_event_driven_and_layout_multi_size() -> bool:
 		await process_frame
 		_gs.call("reset")
 
+	return true
+
+
+# --- Fase 3 / Ticket #5 tests (OrcScout AI, DialogueUI, Mapa 01, Portal) ---
+
+func test_orc_scout_ai_hysteresis_combat_and_death() -> bool:
+	_gs.call("reset")
+	var arena: Node3D = Node3D.new()
+	root.add_child(arena)
+
+	var floor_body: StaticBody3D = StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var floor_col: CollisionShape3D = CollisionShape3D.new()
+	var floor_shape: BoxShape3D = BoxShape3D.new()
+	floor_shape.size = Vector3(40.0, 1.0, 40.0)
+	floor_col.shape = floor_shape
+	floor_col.position = Vector3(0.0, -0.5, 0.0)
+	floor_body.add_child(floor_col)
+	arena.add_child(floor_body)
+
+	var alden_packed: PackedScene = load("res://scenes/entities/alden.tscn") as PackedScene
+	var orc_packed: PackedScene = load("res://scenes/entities/orc_scout.tscn") as PackedScene
+	_assert_true(alden_packed != null and orc_packed != null, "alden and orc_scout scenes load")
+	if alden_packed == null or orc_packed == null:
+		arena.queue_free()
+		await process_frame
+		return true
+
+	var alden: CharacterBody3D = alden_packed.instantiate() as CharacterBody3D
+	alden.set("input_enabled", false)
+	alden.position = Vector3(18.0, 0.0, 0.0)
+	arena.add_child(alden)
+
+	var orc: CharacterBody3D = orc_packed.instantiate() as CharacterBody3D
+	orc.position = Vector3(0.0, 0.0, 0.0)
+	var pts: Array[Vector3] = [Vector3(0.0, 0.0, 0.0), Vector3(3.5, 0.0, 0.0)]
+	orc.set("patrol_points", pts)
+	arena.add_child(orc)
+
+	var defeated_count: Array[int] = [0]
+	var on_defeated: Callable = func(_o: Node) -> void:
+		defeated_count[0] += 1
+	orc.connect("defeated", on_defeated)
+
+	await process_frame
+	for _i: int in range(25):
+		await physics_frame
+	_assert_eq(str(orc.call("get_state_name")), "patrol", "orc starts in patrol")
+	_assert_true(orc.global_position.x > 0.25, "orc moves toward patrol waypoint (x=%.2f)" % orc.global_position.x)
+
+	# Entra no raio de detecção (5.0m <= 7.2m) e inicia perseguição após reaction_delay.
+	alden.global_position = orc.global_position + Vector3(5.0, 0.0, 0.0)
+	orc.call("force_perceive_now")
+	for _i: int in range(32):
+		await physics_frame
+	_assert_eq(str(orc.call("get_state_name")), "chase", "orc transitions to chase inside detect_range")
+
+	# Histerese: em 8.8m (> 7.2m, < 10.5m) continua perseguindo.
+	alden.global_position = orc.global_position + Vector3(8.8, 0.0, 0.0)
+	orc.call("force_perceive_now")
+	for _i: int in range(10):
+		await physics_frame
+	_assert_eq(str(orc.call("get_state_name")), "chase", "orc keeps chasing inside hysteresis band")
+
+	# Acima de lose_range (14.0m > 10.5m) retorna para patrulha após min_state_time.
+	alden.global_position = orc.global_position + Vector3(14.0, 0.0, 0.0)
+	orc.call("force_perceive_now")
+	for _i: int in range(32):
+		await physics_frame
+	_assert_eq(str(orc.call("get_state_name")), "patrol", "orc returns to patrol beyond lose_range")
+
+	# Telegraph -> Attack causa dano em Alden.
+	_gs.set("hp", 100)
+	alden.global_position = orc.global_position + Vector3(1.3, 0.0, 0.0)
+	orc.call("force_perceive_now")
+	for _i: int in range(120):
+		await physics_frame
+		if int(_gs.get("hp")) < 100:
+			break
+	_assert_true(int(_gs.get("hp")) < 100, "orc telegraph->attack damages Alden (hp=%d)" % int(_gs.get("hp")))
+
+	# Equipa espada_guardiao (22 atk vs 15 def -> 19 dmg): 3 golpes derrotam 55 HP.
+	var expected_dmg: int = int(_gs.call("compute_damage", 22.0, float(orc.get("defense"))))
+	_assert_eq(expected_dmg, 19, "sword vs orc scout deals 19 mitigated damage")
+	orc.call("take_damage", expected_dmg, Vector3.LEFT, alden)
+	_assert_true(not bool(orc.call("is_dead")), "orc alive after hit 1")
+	orc.call("take_damage", expected_dmg, Vector3.LEFT, alden)
+	_assert_true(not bool(orc.call("is_dead")), "orc alive after hit 2")
+	orc.call("take_damage", expected_dmg, Vector3.LEFT, alden)
+	await physics_frame
+	_assert_eq(bool(orc.call("is_dead")), true, "orc dead after hit 3")
+	_assert_eq(defeated_count[0], 1, "orc defeated signal emitted once")
+	var col_shape: CollisionShape3D = orc.get_node("CollisionShape3D") as CollisionShape3D
+	_assert_true(col_shape.disabled, "dead orc collider disabled")
+
+	orc.disconnect("defeated", on_defeated)
+	arena.queue_free()
+	await process_frame
+	Engine.time_scale = 1.0
+	return true
+
+
+func test_dialogue_ui_focus_navigation_and_layout() -> bool:
+	_gs.call("reset")
+	var packed: PackedScene = load("res://scenes/ui/dialogue_ui.tscn") as PackedScene
+	_assert_true(packed != null, "dialogue_ui.tscn loads")
+	if packed == null:
+		return true
+
+	var sizes: Array[Vector2i] = [
+		Vector2i(1280, 720),
+		Vector2i(1920, 1080),
+		Vector2i(1536, 648),
+	]
+	for vp_size: Vector2i in sizes:
+		_gs.call("reset")
+		var vp: SubViewport = SubViewport.new()
+		vp.size = vp_size
+		root.add_child(vp)
+		var ui: Control = packed.instantiate() as Control
+		vp.add_child(ui)
+		await process_frame
+		await process_frame
+
+		_assert_true(bool(_dlg.call("start_dialogue", "carroca_intro")), "start carroca_intro at %s" % str(vp_size))
+		await process_frame
+		await process_frame
+		_assert_true(ui.visible, "DialogueUI visible on start at %s" % str(vp_size))
+		_assert_true(vp.gui_get_focus_owner() != null, "choice button has focus at %s" % str(vp_size))
+
+		var screen_rect: Rect2 = Rect2(Vector2.ZERO, Vector2(vp_size))
+		for node: Node in ui.find_children("*", "Control", true, false):
+			var c: Control = node as Control
+			if c != null and c.is_visible_in_tree():
+				_assert_true(
+					screen_rect.encloses(c.get_global_rect()),
+					"DialogueUI control %s fits inside %s (%s)" % [c.name, str(vp_size), str(c.get_global_rect())]
+				)
+
+		# Escolhe opção 0 -> reply linear -> continue -> maren_speaks -> encerrar.
+		_assert_true(bool(_dlg.call("select_choice", 0)), "select choice 0")
+		await process_frame
+		_assert_true(vp.gui_get_focus_owner() != null, "continue button focused on linear node")
+		_assert_true(bool(_dlg.call("advance")), "advance to maren_speaks")
+		await process_frame
+		_assert_true(bool(_dlg.call("advance")), "close dialogue on end node")
+		await process_frame
+		_assert_true(not ui.visible, "DialogueUI hidden after dialogue ends")
+		_assert_eq(str(_gs.call("get_flag", "alden_tone", "")), "noble", "alden_tone persisted via UI flow")
+
+		vp.queue_free()
+		await process_frame
+
+	return true
+
+
+func test_estrada_bosque_pacing_and_reachability() -> bool:
+	var map_script: GDScript = load("res://scripts/maps/estrada_bosque.gd") as GDScript
+	_assert_true(map_script != null, "estrada_bosque.gd loads")
+	if map_script == null:
+		return true
+
+	var beats: Array = map_script.get_script_constant_map()["LEVEL_BEATS"] as Array
+	var rooms: Dictionary = map_script.get_script_constant_map()["ROOM_GRAPH"] as Dictionary
+	_assert_true(not beats.is_empty(), "LEVEL_BEATS defined")
+	_assert_eq(str((beats[0] as Dictionary).get("type", "")), "teach", "Map 01 opens with teach beat")
+	_assert_eq(str((beats[beats.size() - 2] as Dictionary).get("type", "")), "rest", "rest beat before exit")
+
+	# BFS com chaves/estados (level-design Pattern 3).
+	var pending: Array[Dictionary] = [{ "room": "road_south", "keys": {} }]
+	var visited: Dictionary = {}
+	var reached_goal: bool = false
+	while not pending.is_empty():
+		var st: Dictionary = pending.pop_back() as Dictionary
+		var room: String = str(st["room"])
+		var have: Dictionary = (st["keys"] as Dictionary).duplicate()
+		var info: Dictionary = rooms.get(room, {}) as Dictionary
+		if info.has("grants"):
+			have[str(info["grants"])] = true
+		var key_names: Array[String] = []
+		for k_var: Variant in have.keys():
+			key_names.append(str(k_var))
+		key_names.sort()
+		var state_id: String = room + "|" + ",".join(key_names)
+		if visited.has(state_id):
+			continue
+		visited[state_id] = true
+		if room == "bridge_portal":
+			reached_goal = true
+			break
+		var exits_var: Variant = info.get("exits", [])
+		if exits_var is Array:
+			for ex_var: Variant in exits_var as Array:
+				var ex: Dictionary = ex_var as Dictionary
+				var open: bool = not ex.has("needs") or have.has(str(ex["needs"]))
+				if open:
+					pending.append({ "room": str(ex["to"]), "keys": have })
+
+	_assert_true(reached_goal, "Map 01 ROOM_GRAPH has no soft-lock from road_south to bridge_portal")
+	return true
+
+
+func test_estrada_bosque_vertical_flow_and_portal() -> bool:
+	var default_save: String = str(_gs.get("DEFAULT_SAVE_PATH"))
+	_remove_save_bundle(default_save)
+	_gs.call("reset")
+
+	var map_packed: PackedScene = load("res://scenes/maps/estrada_bosque.tscn") as PackedScene
+	_assert_true(map_packed != null, "estrada_bosque.tscn loads")
+	if map_packed == null:
+		return true
+
+	var map_node: Node = map_packed.instantiate()
+	root.add_child(map_node)
+	await process_frame
+	await physics_frame
+
+	var alden: CharacterBody3D = map_node.call("get_player") as CharacterBody3D
+	var orcs: Array = map_node.call("get_orc_scouts") as Array
+	var wagon_npc: Area3D = map_node.call("get_wagon_npc") as Area3D
+	var portal: Area3D = map_node.call("get_bridge_portal") as Area3D
+
+	_assert_true(alden != null and wagon_npc != null and portal != null, "Map 01 entities present")
+	_assert_eq(orcs.size(), 2, "Map 01 spawns 2 orc scouts")
+	_assert_eq(str(_inv.call("get_equipped_item", "main_hand")), "espada_guardiao", "starter sword equipped")
+	_assert_eq(str(_inv.call("get_equipped_item", "off_hand")), "lampiao_ferro", "starter lantern equipped")
+	_assert_true(bool(wagon_npc.call("is_blocked")), "wagon dialogue blocked while scouts alive")
+	_assert_true(not bool(portal.call("is_unlocked")), "bridge portal locked before wagon dialogue")
+
+	# Derrota os 2 batedores orcs.
+	for orc_var: Variant in orcs:
+		var orc: CharacterBody3D = orc_var as CharacterBody3D
+		orc.call("take_damage", 999, Vector3.ZERO, alden)
+	await physics_frame
+	_assert_true(bool(_gs.call("is_encounter_defeated", "estrada_ambush")), "estrada_ambush marked defeated")
+	_assert_true(not bool(wagon_npc.call("is_blocked")), "wagon dialogue unlocked after scouts defeated")
+
+	# Interage com Rurik e Maren e conclui carroca_intro.json.
+	wagon_npc.call("interact", alden)
+	_assert_true(bool(_dlg.call("is_active")), "wagon interact opens carroca_intro")
+	_assert_true(not bool(alden.get("input_enabled")), "player input locked during dialogue")
+	_assert_true(bool(_dlg.call("select_choice", 1)), "pick pragmatic choice")
+	_assert_true(bool(_dlg.call("advance")), "advance to maren_speaks")
+	_assert_true(bool(_dlg.call("advance")), "finish carroca_intro")
+	_assert_true(bool(alden.get("input_enabled")), "player input restored after dialogue")
+	_assert_eq(str(_gs.call("get_flag", "alden_tone", "")), "pragmatic", "pragmatic flag recorded")
+	_assert_eq(int(_inv.call("get_item_count", "flecha_ferro_negro")), 1, "black-iron arrow received")
+	_assert_eq(int(_inv.call("get_item_count", "tabua_carroca")), 6, "6 planks received")
+	_assert_eq(int(_inv.call("get_item_count", "item_trigo_semente")), 3, "3 wheat seeds received")
+	_assert_eq(int(_inv.call("get_item_count", "item_erva_prata")), 2, "2 herb seeds received")
+	_assert_eq(str(_gs.call("get_objective_status", "investigar_carroca")), "completed", "investigar_carroca completed")
+	_assert_eq(str(_gs.call("get_objective_status", "escoltar_ate_pedravale")), "active", "escort objective active")
+	_assert_true(bool(portal.call("is_unlocked")), "bridge portal unlocked after wagon dialogue")
+
+	# Testa acionamento do portal com auto-save (dry_run para manter SceneTree de teste).
+	portal.set("dry_run_transition", true)
+	portal.call("interact", alden)
+	_assert_eq(str(_gs.get("current_map_id")), "pedravale", "portal transitions state to pedravale")
+	_assert_true(FileAccess.file_exists(default_save), "portal wrote autosave file")
+
+	map_node.queue_free()
+	await process_frame
+
+	# Carrega o stub real pedravale.tscn confirmando consumo de pending_spawn.
+	var ped_packed: PackedScene = load("res://scenes/maps/pedravale.tscn") as PackedScene
+	_assert_true(ped_packed != null, "pedravale.tscn arrival stub loads")
+	if ped_packed != null:
+		var ped_node: Node = ped_packed.instantiate()
+		root.add_child(ped_node)
+		await process_frame
+		_assert_eq(str(ped_node.call("get_spawn_used")), "bridge_south", "pedravale consumed bridge_south spawn")
+		_assert_eq(str(_gs.get("atmosphere_state")), "dusk_hub", "pedravale switched atmosphere to dusk_hub")
+		ped_node.queue_free()
+		await process_frame
+
+	_remove_save_bundle(default_save)
+	_gs.call("reset")
+	Engine.time_scale = 1.0
 	return true

@@ -5,6 +5,7 @@ extends Control
 ## Zero polling em `_process()` e `MOUSE_FILTER_IGNORE` em todo o layout.
 
 const OBJECTIVE_LABELS: Dictionary = {
+	"investigar_carroca": "Seguir a estrada e investigar a carroça emboscada",
 	"escoltar_ate_pedravale": "Escoltar Rurik e Maren até Pedravale",
 	"reerguer_pedravale": "Reerguer a Forja, a Paliçada e cultivar o canteiro",
 	"buscar_elfos_mata_batedores": "Seguir para a Mata dos Batedores atrás dos elfos",
